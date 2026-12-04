@@ -7,7 +7,7 @@ import { Help } from './components/Help'
 import { Reader } from './components/Reader'
 import { Settings } from './components/Settings'
 import { ThreadList } from './components/ThreadList'
-import { initialState, listKey, reduce, withPending, type PendingAction, type Screen } from './store'
+import { indexOf, initialState, listKey, reduce, withPending, type PendingAction, type Screen } from './store'
 
 const VIEWS: readonly View[] = ['inbox', 'spam', 'sent']
 
@@ -21,6 +21,10 @@ const REFRESH_MS = 30_000
 // While Claude is still tagging what is on screen, check back sooner.
 const REFRESH_WHILE_TAGGING_MS = 8_000
 const SEARCH_DELAY_MS = 250
+
+// Actions that finish with a thread. Taken in the reader, they go on to the
+// thread below, as Superhuman does; read and unread go back to the list.
+const DONE: ReadonlySet<ThreadAction> = new Set(['archive', 'spam', 'inbox'])
 
 const isTyping = (target: EventTarget | null): boolean =>
   target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
@@ -222,14 +226,29 @@ export const App = () => {
     if (thread.unread) void act(thread, 'read')
   }
 
+  /** The thread `offset` rows from this one in the list, if the list holds both. */
+  const neighbor = (thread: Thread, offset: number): Thread | undefined => {
+    const index = indexOf(threads, thread.account, thread.id)
+    return index === -1 ? undefined : threads[index + offset]
+  }
+
+  /** Open a thread from inside another, keeping the list cursor on it for when you go back. */
+  const openFromReader = (thread: Thread) => {
+    open(thread)
+    dispatch({ type: 'cursorOn', account: thread.account, id: thread.id })
+  }
+
   /** The named actions a person takes on a thread, from a key or a word in the reader. */
   const perform = (thread: Thread, action: ThreadAction) => {
-    if (screen.kind === 'thread') back()
+    // Picked before acting: the action may take this thread out of the list.
+    const next = screen.kind === 'thread' && DONE.has(action) ? neighbor(thread, 1) : undefined
+    if (screen.kind === 'thread' && !next) back()
     if (action === 'archive') void act(thread, 'archive', { text: 'Archived', undo: 'inbox' })
     else if (action === 'spam') void act(thread, 'spam', { text: 'Moved to Spam', undo: 'inbox' })
     else if (action === 'inbox') {
       void act(thread, 'inbox', { text: 'Moved to inbox', undo: thread.inSpam ? 'spam' : 'archive' })
     } else void act(thread, action)
+    if (next) openFromReader(next)
   }
 
   const sendDraft = async () => {
@@ -277,9 +296,15 @@ export const App = () => {
       if (isTyping(event.target) || event.metaKey || event.ctrlKey || event.altKey) return
 
       const target = openThread ?? (screen.kind === 'list' ? threads[cursor] : undefined)
+      // In the list J and K move the cursor; in a thread they open the next or previous one.
+      const move = (offset: number) => {
+        if (screen.kind === 'list') dispatch({ type: 'cursor', delta: offset, max: threads.length - 1 })
+        const next = openThread && neighbor(openThread, offset)
+        if (next) openFromReader(next)
+      }
       const handlers: Record<string, () => void> = {
-        j: () => dispatch({ type: 'cursor', delta: 1, max: threads.length - 1 }),
-        k: () => dispatch({ type: 'cursor', delta: -1, max: threads.length - 1 }),
+        j: () => move(1),
+        k: () => move(-1),
         Enter: () => screen.kind === 'list' && target && open(target),
         e: () => target?.inInbox && perform(target, 'archive'),
         '!': () => target && !target.inSpam && perform(target, 'spam'),

@@ -1,10 +1,10 @@
 import { Header, type HeaderProps } from './Header'
 
 const KEYS: readonly (readonly [string, string])[] = [
-  ['J  K', 'Next, previous'],
+  ['J  K', 'Next, previous (in a thread, opens it)'],
   ['Enter', 'Open'],
   ['Esc', 'Back'],
-  ['E', 'Archive'],
+  ['E', 'Archive (in a thread, opens the next one)'],
   ['!', 'Spam'],
   ['U', 'Mark read or unread'],
   ['R', 'Reply'],

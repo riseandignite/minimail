@@ -49,6 +49,8 @@ export type Action =
   /** `fresh` when the list comes from the server, not from memory. */
   | { type: 'list'; list: ThreadList | null; fresh: boolean }
   | { type: 'cursor'; delta: number; max: number }
+  /** Put the cursor on this thread, wherever the list holds it once earlier actions are applied. */
+  | { type: 'cursorOn'; account: string; id: string }
   | { type: 'screen'; screen: Screen }
   | { type: 'acted'; account: string; id: string; action: ThreadAction }
   | { type: 'draft'; draft: Draft }
@@ -105,6 +107,10 @@ const applyToList = (
   return { ...list, threads, unread: Math.max(0, list.unread - counted(before) + counted(after)) }
 }
 
+/** Where a thread sits in a list, matched by account and id; -1 when it is not there. */
+export const indexOf = (threads: readonly Thread[], account: string, id: string): number =>
+  threads.findIndex((thread) => thread.account === account && thread.id === id)
+
 /** Apply an action to the list straight away, before the server confirms it. */
 const applyAction = (state: State, account: string, id: string, action: ThreadAction): ThreadList | null =>
   state.list && applyToList(state.list, state.view, state.query, account, id, action)
@@ -158,6 +164,10 @@ export const reduce = (state: State, action: Action): State => {
     }
     case 'cursor':
       return { ...state, cursor: Math.max(0, Math.min(action.max, state.cursor + action.delta)) }
+    case 'cursorOn': {
+      const index = indexOf(state.list?.threads ?? [], action.account, action.id)
+      return index === -1 ? state : { ...state, cursor: index }
+    }
     case 'screen':
       return { ...state, screen: action.screen }
     case 'acted': {

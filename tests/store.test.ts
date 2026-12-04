@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { Thread, ThreadList } from '../shared/types'
-import { withPending } from '../src/store'
+import { initialState, reduce, withPending, type State } from '../src/store'
 
 const thread = (id: string, unread: boolean): Thread => ({
   id,
@@ -33,4 +33,20 @@ test('a pending archive keeps the thread out of the inbox and the count', () => 
 test('nothing pending leaves the server list as it is', () => {
   const list: ThreadList = { threads: [thread('A', true)], unread: 1 }
   expect(withPending(list, inbox, [])).toBe(list)
+})
+
+test('the cursor follows a thread after an archive takes the one above it out', () => {
+  // Reading B at row 1, archive it and open C: C moves up to row 1, and the cursor goes with it.
+  const list: ThreadList = { threads: [thread('A', false), thread('B', false), thread('C', true)], unread: 1 }
+  let state: State = { ...initialState(), list, cursor: 1 }
+  state = reduce(state, { type: 'acted', account: 'a', id: 'B', action: 'archive' })
+  state = reduce(state, { type: 'cursorOn', account: 'a', id: 'C' })
+  expect(state.cursor).toBe(1)
+  expect(state.list?.threads[state.cursor]?.id).toBe('C')
+})
+
+test('the cursor stays put when the thread is not in the list', () => {
+  const list: ThreadList = { threads: [thread('A', false), thread('B', false)], unread: 0 }
+  const state = reduce({ ...initialState(), list, cursor: 1 }, { type: 'cursorOn', account: 'a', id: 'Z' })
+  expect(state.cursor).toBe(1)
 })

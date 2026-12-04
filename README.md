@@ -113,9 +113,9 @@ settings, or revoke at https://myaccount.google.com/permissions.
 
 | key | action |
 | --- | --- |
-| `j` `k` | next, previous |
+| `j` `k` | next, previous. in a thread, opens it |
 | `enter` / `esc` | open / back |
-| `e` | archive |
+| `e` | archive. in a thread, opens the next one |
 | `!` | spam |
 | `u` | mark read or unread |
 | `r` | reply |
