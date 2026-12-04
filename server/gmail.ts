@@ -5,7 +5,18 @@ import type { Message, Thread, ThreadAction, ThreadList, View } from '../shared/
 import { accountRow, aiRow, db } from './db'
 import { gmail } from './google'
 import type { Mailbox, NewMail } from './mailbox'
-import { buildRaw, cleanPlain, decodeHeader, displayText, htmlToText, parseAddress, stripQuoted } from './text'
+import {
+  buildRaw,
+  cleanPlain,
+  decodeHeader,
+  displayText,
+  fileName,
+  htmlToText,
+  messageIds,
+  parseAddress,
+  parseAddresses,
+  stripQuoted,
+} from './text'
 
 const PAGE = 40
 
@@ -33,7 +44,9 @@ interface GmailThread {
 /** A message as cached: what the interface shows, plus what a reply needs. */
 interface StoredMessage extends Message {
   readonly fromEmail: string
+  /** The Reply-To header (or From), as sent. */
   readonly replyTo: string
+  /** The To header, as sent. */
   readonly to: string
   readonly rfcId: string
   readonly references: string
@@ -49,7 +62,39 @@ interface StoredThread {
 const header = (part: GmailPart | undefined, name: string): string =>
   part?.headers?.find((candidate) => candidate.name.toLowerCase() === name.toLowerCase())?.value ?? ''
 
+/** Every value of a header that appears more than once. */
+const headers = (part: GmailPart | undefined, name: string): string[] =>
+  (part?.headers ?? []).filter((candidate) => candidate.name.toLowerCase() === name.toLowerCase()).map((h) => h.value)
+
 const flatten = (part: GmailPart): GmailPart[] => [part, ...(part.parts ?? []).flatMap(flatten)]
+
+const related = (a: string, b: string): boolean => a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`)
+
+/**
+ * True when Gmail checked a message and could not tie it to the domain in its
+ * From address. Anyone can type any From address; what cannot be faked is a
+ * signature (DKIM) or sending server (SPF) belonging to that domain. Gmail
+ * records what it found in an Authentication-Results header:
+ *
+ *   mx.google.com; dkim=pass header.i=@x.test; spf=pass smtp.mailfrom=a@x.test; dmarc=pass header.from=x.test
+ *
+ * Only Gmail's own header is read (a sender can add look-alikes below it), and
+ * a message without one is left alone: the answer is then "unknown", not "bad".
+ */
+export const senderUnverified = (results: string, fromEmail: string): boolean => {
+  if (!/^\s*mx\.google\.com\s*;/i.test(results)) return false
+  const domain = fromEmail.slice(fromEmail.lastIndexOf('@') + 1).toLowerCase()
+  if (domain === '') return false
+  // Comments in brackets are free text; drop them before reading the verdicts.
+  const text = results.slice(0, 5000).toLowerCase().replace(/\([^()]*\)/g, ' ')
+  if (/\bdmarc=pass\b/.test(text)) return false
+  const proven = text.split(';').flatMap((part): string[] => {
+    const dkim = /\bdkim=pass\b/.test(part) ? /\bheader\.[id]=(\S+)/.exec(part)?.[1] : undefined
+    const spf = /\bspf=pass\b/.test(part) ? /\bsmtp\.mailfrom=(\S+)/.exec(part)?.[1] : undefined
+    return [dkim, spf].flatMap((value) => (value ? [value.slice(value.lastIndexOf('@') + 1)] : []))
+  })
+  return !proven.some((candidate) => related(candidate, domain))
+}
 
 const decodeBody = (part: GmailPart): string => {
   const charset = header(part, 'Content-Type').match(/charset="?([^";\s]+)/i)?.[1] ?? 'utf-8'
@@ -78,19 +123,24 @@ const bodyOf = (payload: GmailPart, isReply: boolean): string => {
 const toStored = (raw: GmailThread): StoredThread => {
   const messages = (raw.messages ?? []).map((message, index): StoredMessage => {
     const payload = message.payload ?? {}
-    const from = parseAddress(header(payload, 'From'))
+    // A message should have one From header with one address. With more, mail
+    // programs disagree about which is "the" sender, so all of it is shown.
+    const from = parseAddress(headers(payload, 'From').join(', '))
     const labels = message.labelIds ?? []
+    const mine = labels.includes('SENT')
     return {
       id: message.id,
       from: from.name,
       fromEmail: from.email,
+      // The topmost Authentication-Results header is the one Gmail added.
+      ...(!mine && senderUnverified(header(payload, 'Authentication-Results'), from.email) ? { unverified: true } : {}),
       replyTo: header(payload, 'Reply-To') || header(payload, 'From'),
-      to: displayText(decodeHeader(header(payload, 'To'))),
-      mine: labels.includes('SENT'),
+      to: header(payload, 'To'),
+      mine,
       at: Number(message.internalDate ?? 0),
       body: bodyOf(payload, index > 0),
       attachments: flatten(payload)
-        .map((part) => displayText(part.filename ?? ''))
+        .map((part) => fileName(part.filename ?? ''))
         .filter((name) => name !== ''),
       rfcId: header(payload, 'Message-ID'),
       references: header(payload, 'References'),
@@ -105,30 +155,41 @@ const toStored = (raw: GmailThread): StoredThread => {
 const replyTarget = (stored: StoredThread): StoredMessage | undefined =>
   stored.messages.findLast((message) => !message.mine) ?? stored.messages[stored.messages.length - 1]
 
-/** Where a reply to that message goes. Reply-To wins over From, as the sender asked. */
-const replyAddress = (target: StoredMessage): string => (target.mine ? target.to : target.replyTo)
+/**
+ * Every address a reply to that message goes to. Reply-To wins over From, as
+ * the sender asked. The reader shows this list and the reply is sent to this
+ * list, so the two cannot differ. An entry that could not be read as a plain
+ * address comes back as '' (see parseAddress).
+ */
+const replyRecipients = (target: StoredMessage): string[] =>
+  parseAddresses(target.mine ? target.to : target.replyTo).map((address) => address.email)
 
 const toThread = (account: string, stored: StoredThread): Thread => {
   const has = (label: string): boolean => stored.messages.some((message) => message.labels.includes(label))
   const other = stored.messages.findLast((message) => !message.mine)
   const target = replyTarget(stored)
-  const replyTo = target ? parseAddress(replyAddress(target).split(',')[0] ?? '').email : ''
-  const firstTo = stored.messages[0]?.to.split(',')[0] ?? ''
+  // Every address the reply will go to, not only the first: a Reply-To header may hold several.
+  const replyTo = target
+    ? replyRecipients(target)
+        .map((email) => email || '(unreadable address)')
+        .join(', ')
+    : ''
   const tag = aiRow(account, stored.id)?.tag ?? undefined
   return {
     id: stored.id,
     account,
     subject: stored.subject,
-    who: other?.from ?? (parseAddress(firstTo).name || 'You'),
+    who: other?.from ?? (parseAddresses(stored.messages[0]?.to ?? '')[0]?.name || 'You'),
     ...(replyTo ? { replyTo } : {}),
     unread: has('UNREAD'),
     inInbox: has('INBOX'),
     inSpam: has('SPAM'),
     ...(tag ? { tag } : {}),
-    messages: stored.messages.map(({ id, from, fromEmail, mine, at, body, attachments }) => ({
+    messages: stored.messages.map(({ id, from, fromEmail, unverified, mine, at, body, attachments }) => ({
       id,
       from: mine ? 'You' : from,
-      ...(mine ? {} : { address: fromEmail }),
+      ...(mine || fromEmail === '' ? {} : { address: fromEmail }),
+      ...(unverified ? { unverified } : {}),
       mine,
       at,
       body,
@@ -234,13 +295,20 @@ export const gmailbox: Mailbox = {
     const stored = await load(account, id)
     const target = replyTarget(stored)
     if (!target) throw new Error('This thread has no message to reply to.')
+    const recipients = replyRecipients(target)
+    if (recipients.length === 0 || recipients.includes('')) {
+      // Sending the header on as it came would let Gmail read an address out of
+      // it that was never shown here.
+      throw new Error('The reply address of this message cannot be read safely. Write a new message instead.')
+    }
     const raw = buildRaw({
       from: fromHeader(account),
-      to: replyAddress(target),
+      to: recipients.join(', '),
       subject: /^re:/i.test(stored.subject) ? stored.subject : `Re: ${stored.subject}`,
       body,
-      inReplyTo: target.rfcId,
-      references: `${target.references} ${target.rfcId}`.trim(),
+      // Both come from the other person's mail, so only real message ids are passed on.
+      inReplyTo: messageIds(target.rfcId),
+      references: messageIds(`${target.references} ${target.rfcId}`),
     })
     await gmail(account, '/messages/send', { method: 'POST', body: JSON.stringify({ raw, threadId: id }) })
     return toThread(account, await load(account, id))

@@ -60,8 +60,11 @@ and answer; it cannot act.
 
 ## Where your data lives
 
-- `~/.minimail/minimail.db`, readable only by you: Gmail sign-in tokens, a cache of
-  fetched threads, and tags and summaries. Set `MINIMAIL_HOME` to move it.
+- Sign-in keys (the Google client secret and one refresh token per account) are
+  kept in the macOS Keychain, under the service name "Minimail". On other
+  systems, or with `MINIMAIL_KEYCHAIN=0`, they stay in the database file.
+- `~/.minimail/minimail.db`, readable only by you: the list of accounts, a cache
+  of fetched threads, and tags and summaries. Set `MINIMAIL_HOME` to move it.
 - Mail travels between Google and this computer. Text you summarize, draft from
   or tag is sent to Anthropic through the Claude CLI.
 - With "Tag new mail" on (the default), the sender, subject and first 1,200
@@ -74,11 +77,21 @@ Minimail is built for one person on their own computer. What it does about the
 ways a mail client usually gets hurt:
 
 - **Hostile email.** Mail is shown as plain text: no HTML, no scripts, no remote
-  images, so no tracking pixels. The sender's address is shown beside the name,
-  the reply form says where a reply will go, and a link whose words name one
-  site while it leads to another says so: "bank.example (goes to other.example)".
-  The text converter reads each message once, left to right, and cannot be
-  slowed down or crashed by how a message is built (`server/text.ts`).
+  images, so no tracking pixels. The text converter reads each message once,
+  left to right, and cannot be slowed down or crashed by how a message is built
+  (`server/text.ts`).
+- **Who it is from.** The sender's address is shown beside the name, read from
+  the header as it was sent, so an address hidden in an encoded name is not
+  believed. "(not verified)" appears when Gmail could not tie the mail to the
+  domain it claims. Lookalike domains written in other alphabets are shown in
+  their encoded form (`xn--...`). The reply form lists every address a reply
+  will go to.
+- **Links.** Only web and mailto links work. A link whose words name one site
+  while it leads to another says so: "bank.example (goes to other.example)".
+  mailto links keep their recipient, subject and body and nothing else.
+- **Hidden text.** Characters that take no space on screen, including the ones
+  that can carry a message only a language model would read, are removed, so
+  Claude is shown exactly what you are shown.
 - **Other websites.** The server answers only its own page: requests from other
   sites, from other programs' pages on localhost, and under a made-up Host name
   are refused (`check` in `server/index.ts`). The page refuses to open inside a
@@ -93,12 +106,16 @@ ways a mail client usually gets hurt:
 
 What it does not protect against yet:
 
-- **Other accounts and programs on the same computer.** Anything that can open
-  `localhost:8787` can use the API, and anything running as you can read
-  `~/.minimail/minimail.db`, where the Gmail tokens and cached mail are stored
-  unencrypted (the file is readable only by your user).
+- **Other programs on the same computer.** Anything that can open
+  `localhost:8787` can use the API. Anything running as you can read the mail
+  cache in `~/.minimail/minimail.db`, which is not encrypted, and can ask the
+  Keychain for the sign-in keys.
 - **A stolen, unlocked Mac.** Remove an account in Settings to cancel its token
   at Google, or revoke Minimail at https://myaccount.google.com/permissions.
+
+`bun test` pushes a set of hostile messages (spoofed senders, smuggled headers,
+invisible text, trick links) through the Gmail layer and checks what would be
+shown and sent (`tests/hostile-mail.test.ts`).
 
 Found a hole? Please open an issue.
 
@@ -125,12 +142,14 @@ Found a hole? Please open an issue.
 server/index.ts     routes, request checks, background tagging
 server/gmail.ts     Gmail as a mailbox: list, read, label, send
 server/google.ts    Google sign-in and access tokens
+server/secrets.ts   where sign-in keys are kept (macOS Keychain, or the database)
 server/claude.ts    calls to the Claude CLI
 server/text.ts      HTML email to plain text, and back to raw mail
 server/demo.ts      the invented mailbox used by `bun run demo`
 shared/             types and the link format shared with the interface
 src/                the interface: one reducer (store.ts), one file per screen
 src/styles.css      the whole stylesheet
+tests/              hostile mail, pushed through the Gmail layer
 ```
 
 ## Not there yet

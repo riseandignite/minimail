@@ -17,8 +17,9 @@ import { claudeStatus, confirmJunk, draft, summarize, tagThreads, type TagInput 
 import { DEMO, accountRows, aiRow, db, kv, saveSummary, saveTag, toAccount } from './db'
 import { demoAccounts, demoMailbox } from './demo'
 import { gmailbox } from './gmail'
-import { finishSignIn, googleClient, revoke, signInUrl } from './google'
+import { finishSignIn, forget, googleClient, revoke, signInUrl } from './google'
 import type { Mailbox } from './mailbox'
+import { CLIENT_SECRET, moveOldSecrets, secrets } from './secrets'
 
 const PORT = Number(process.env.PORT ?? 8787)
 const HOST = process.env.MINIMAIL_HOST ?? '127.0.0.1'
@@ -37,6 +38,8 @@ if (!LOOPBACK.has(HOST) && process.env.MINIMAIL_ALLOW_NETWORK !== '1') {
 const mailbox: Mailbox = DEMO ? demoMailbox : gmailbox
 const accounts = (): Account[] => (DEMO ? [...demoAccounts] : accountRows().map(toAccount))
 
+moveOldSecrets()
+
 let authError: string | undefined
 let aiError: string | undefined
 
@@ -51,7 +54,10 @@ class Refusal extends Error {
   }
 }
 
-const json = (body: unknown, status = 200): Response => Response.json(body, { status })
+// Answers hold mail. `no-store` keeps the browser from writing them to its disk
+// cache, and `nosniff` from ever treating one as a page or a script.
+const json = (body: unknown, status = 200): Response =>
+  Response.json(body, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } })
 
 const ALLOWED_HOSTS = new Set([
   'localhost',
@@ -83,9 +89,10 @@ const check = (request: Request, allowCrossSite: boolean): void => {
       throw new Refusal('Requests from other pages are not allowed.', 403)
     }
   }
-  if (request.method !== 'GET' && !(request.headers.get('content-type') ?? '').includes('application/json')) {
-    throw new Refusal('Send JSON.', 415)
-  }
+  // The type itself must be JSON, not merely mention it: a browser will send
+  // "text/plain; x=application/json" to another origin without asking first.
+  const type = (request.headers.get('content-type') ?? '').split(';')[0]?.trim().toLowerCase()
+  if (request.method !== 'GET' && type !== 'application/json') throw new Refusal('Send JSON.', 415)
 }
 
 type Handler = (request: Request, url: URL) => Promise<Response> | Response
@@ -131,12 +138,27 @@ const knownAccount = (id: string): string => {
 
 // --- AI ---------------------------------------------------------------------
 
+/**
+ * A sender as the model should see them: the name they chose, the address they
+ * wrote from, and whether Gmail could confirm it. A name alone ("Your Bank")
+ * would fool a model as easily as a person.
+ */
+const sender = (message: Thread['messages'][number]): string =>
+  [
+    message.from,
+    message.address && message.address !== message.from ? `<${message.address}>` : '',
+    message.unverified ? '(sender not verified)' : '',
+  ]
+    .filter((part) => part !== '')
+    .join(' ')
+
 /** A thread as plain text, for the model to read. */
 const transcript = (thread: Thread): string =>
   [
     `Subject: ${thread.subject}`,
     ...thread.messages.map(
-      (message) => `From: ${message.from}\nDate: ${new Date(message.at).toISOString()}\n\n${plainText(message.body)}`,
+      (message) =>
+        `From: ${sender(message)}\nDate: ${new Date(message.at).toISOString()}\n\n${plainText(message.body)}`,
     ),
   ].join('\n\n---\n\n')
 
@@ -159,15 +181,16 @@ const tagInBackground = (threads: readonly Thread[]): void => {
     void (async () => {
       try {
         if (!(await claudeStatus()).found) return
-        const items = batch.map(
-          (thread, index): TagInput => ({
+        const items = batch.map((thread, index): TagInput => {
+          const last = thread.messages[thread.messages.length - 1]
+          return {
             // Short ids are cheaper and harder for the model to mangle.
             id: String(index),
-            from: thread.who,
+            from: last && !last.mine ? sender(last) : thread.who,
             subject: thread.subject,
-            text: plainText(thread.messages[thread.messages.length - 1]?.body ?? '').slice(0, 1200),
-          }),
-        )
+            text: plainText(last?.body ?? '').slice(0, 1200),
+          }
+        })
         const results = await tagThreads(TAGS, items)
         aiError = undefined
         for (const result of results) {
@@ -207,6 +230,7 @@ const state = async (): Promise<AppState> => ({
     demo: DEMO,
     googleReady: googleClient() !== null,
     claude: await claudeStatus(),
+    secretsIn: secrets.place(),
     tagMail: kv.flag('tag_mail', true),
     autoSpam: kv.flag('auto_spam', false),
     ...(authError ? { authError } : {}),
@@ -230,7 +254,7 @@ const server = Bun.serve({
         if (typeof fields.autoSpam === 'boolean') kv.set('auto_spam', fields.autoSpam ? '1' : '0')
         if (typeof fields.googleClientId === 'string' && typeof fields.googleClientSecret === 'string') {
           kv.set('google_client_id', fields.googleClientId.trim())
-          kv.set('google_client_secret', fields.googleClientSecret.trim())
+          secrets.set(CLIENT_SECRET, fields.googleClientSecret.trim())
         }
         return json(await state())
       }),
@@ -339,7 +363,10 @@ const server = Bun.serve({
         const id = text(await body(request), 'id')
         // Ask Google to cancel the sign-in too, so the saved token stops working
         // everywhere, not only here.
-        if (!DEMO) await revoke(id)
+        if (!DEMO) {
+          await revoke(id)
+          forget(id)
+        }
         db.run('DELETE FROM accounts WHERE id = ?', [id])
         db.run('DELETE FROM threads WHERE account = ?', [id])
         db.run('DELETE FROM ai WHERE account = ?', [id])
@@ -348,7 +375,12 @@ const server = Bun.serve({
     },
 
     '/api/auth/google': {
-      GET: api((_request, url) => Response.redirect(signInUrl(url.origin), 302)),
+      // Google is asked to come back to 127.0.0.1 by number, as the rules for
+      // desktop apps advise (RFC 8252): the name "localhost" can be made to
+      // point somewhere else, the number cannot.
+      GET: api((_request, url) =>
+        Response.redirect(signInUrl(LOOPBACK.has(url.hostname) ? `http://127.0.0.1${url.port ? `:${url.port}` : ''}` : url.origin), 302),
+      ),
     },
 
     // Google sends the browser back here, so this one request is cross-site by

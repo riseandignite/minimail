@@ -15,6 +15,8 @@ export interface Message {
   readonly from: string
   /** The sender's address. Shown beside the name, which alone proves nothing. */
   readonly address?: string
+  /** True when Gmail could not confirm the mail really came from that address's domain. */
+  readonly unverified?: boolean
   readonly mine: boolean
   readonly at: number
   /** Plain text. Links are embedded with the markers described in shared/links.ts. */
@@ -28,7 +30,7 @@ export interface Thread {
   readonly subject: string
   /** The other person in the thread. */
   readonly who: string
-  /** The address a reply will be sent to. A sender may point it away from their own. */
+  /** Every address a reply will be sent to. A sender may point it away from their own. */
   readonly replyTo?: string
   readonly unread: boolean
   readonly inInbox: boolean
@@ -54,6 +56,8 @@ export interface Settings {
   /** True once a Google OAuth client ID and secret are saved. */
   readonly googleReady: boolean
   readonly claude: { readonly found: boolean; readonly version?: string }
+  /** Where sign-in secrets are kept: the macOS Keychain, or Minimail's own database file. */
+  readonly secretsIn: 'keychain' | 'file'
   /** Ask Claude for a tag on each new inbox thread. */
   readonly tagMail: boolean
   /** Move threads Claude judges to be junk into Spam. */

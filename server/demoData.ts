@@ -23,6 +23,7 @@ export interface Message {
   readonly id: string
   readonly from: string
   readonly address?: string
+  readonly unverified?: boolean
   readonly mine: boolean
   readonly at: number
   readonly body: string
@@ -51,6 +52,8 @@ interface Draft {
   from: string
   /** Given when the address matters to the story; otherwise one is made from the name. */
   address?: string
+  /** Gmail could not confirm the sender's domain. */
+  unverified?: boolean
   hours: number
   body: string
   mine?: boolean
@@ -75,6 +78,7 @@ const thread = (
     id: `${id}-${index}`,
     from: message.from,
     ...(message.address ? { address: message.address } : {}),
+    ...(message.unverified ? { unverified: true } : {}),
     mine: message.mine ?? false,
     at: hoursAgo(message.hours),
     body: message.body,
@@ -349,6 +353,7 @@ export const THREADS: readonly Thread[] = [
       {
         from: 'Harbour Bank Security',
         address: 'alerts@harbour-bank-verify.example',
+        unverified: true,
         hours: 5,
         body: 'We noticed a sign-in from a new device. To keep your account open, confirm your details within 24 hours at \u0001harbourbank.example/confirm\u0002https://harbour-bank-verify.example/session?id=8841\u0003.',
       },

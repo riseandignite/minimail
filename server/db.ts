@@ -1,6 +1,7 @@
 // Local storage: one SQLite file in ~/.minimail, readable only by you. It holds
-// the Gmail sign-in tokens, a cache of fetched threads and what the AI said
-// about them. Demo mode keeps everything in memory instead.
+// the connected accounts, a cache of fetched threads and what the AI said about
+// them. Sign-in secrets are kept elsewhere when possible (see secrets.ts).
+// Demo mode keeps everything in memory instead.
 
 import { Database } from 'bun:sqlite'
 import { chmodSync, mkdirSync } from 'node:fs'
@@ -25,6 +26,10 @@ const open = (): Database => {
 }
 
 export const db = open()
+
+// Overwrite deleted rows with zeros, so that removed mail and old secrets do
+// not linger in the file's unused space.
+db.exec('PRAGMA secure_delete = ON')
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);

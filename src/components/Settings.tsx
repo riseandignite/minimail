@@ -169,6 +169,11 @@ export const Settings = ({ app, header, onApp }: Props) => {
                 </ul>
               )}
               {settings.authError && <p className="problem">{settings.authError}</p>}
+              <p className="faint">
+                {settings.secretsIn === 'keychain'
+                  ? 'Sign-in keys are kept in your Mac’s Keychain, not in a file.'
+                  : 'Sign-in keys are kept in a file only you can read (~/.minimail).'}
+              </p>
               {settings.googleReady ? (
                 <>
                   <p>

@@ -4,6 +4,7 @@
 // parties that ever see your mail are Google and this computer.
 
 import { accountRow, db, kv, type AccountRow } from './db'
+import { CLIENT_SECRET, refreshTokenOf, secrets } from './secrets'
 
 const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth'
 const TOKEN_URL = 'https://oauth2.googleapis.com/token'
@@ -19,7 +20,7 @@ interface Client {
 
 export const googleClient = (): Client | null => {
   const id = process.env.GOOGLE_CLIENT_ID ?? kv.get('google_client_id')
-  const secret = process.env.GOOGLE_CLIENT_SECRET ?? kv.get('google_client_secret')
+  const secret = process.env.GOOGLE_CLIENT_SECRET ?? secrets.get(CLIENT_SECRET)
   return id && secret ? { id, secret } : null
 }
 
@@ -120,16 +121,31 @@ export const finishSignIn = async (state: string, code: string): Promise<string>
 
   const email = profile.emailAddress
   const label = email.split('@')[0] ?? email
+  // The account row holds no secret: the refresh token goes to the secret
+  // store, and the short-lived access token is only ever kept in memory.
   db.run(
-    `INSERT INTO accounts (id, email, label, refresh_token, access_token, expires_at, added_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT (id) DO UPDATE SET
-       refresh_token = excluded.refresh_token,
-       access_token = excluded.access_token,
-       expires_at = excluded.expires_at`,
-    [email, email, label, token.refresh_token, token.access_token ?? null, Date.now() + (token.expires_in ?? 0) * 1000, Date.now()],
+    `INSERT INTO accounts (id, email, label, refresh_token, added_at) VALUES (?, ?, ?, '', ?)
+     ON CONFLICT (id) DO NOTHING`,
+    [email, email, label, Date.now()],
   )
+  secrets.set(refreshTokenOf(email), token.refresh_token)
+  remember(email, token)
   return email
+}
+
+// Access tokens by account. They last about an hour, so they are not saved.
+const live = new Map<string, { token: string; expiresAt: number }>()
+
+const remember = (account: string, token: TokenResponse): string => {
+  const value = token.access_token ?? ''
+  live.set(account, { token: value, expiresAt: Date.now() + (token.expires_in ?? 0) * 1000 })
+  return value
+}
+
+/** Forget an account's secrets here. `revoke` is what cancels them at Google. */
+export const forget = (account: string): void => {
+  live.delete(account)
+  secrets.remove(refreshTokenOf(account))
 }
 
 /**
@@ -137,30 +153,27 @@ export const finishSignIn = async (state: string, code: string): Promise<string>
  * removed here whether or not Google can be reached.
  */
 export const revoke = async (account: string): Promise<void> => {
-  const row = accountRow(account)
-  if (!row) return
+  const refreshToken = secrets.get(refreshTokenOf(account))
+  if (!refreshToken) return
   await fetch(REVOKE_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ token: row.refresh_token }),
+    body: new URLSearchParams({ token: refreshToken }),
     signal: AbortSignal.timeout(8000),
   }).catch(() => undefined)
 }
 
 const refresh = async (row: AccountRow): Promise<string> => {
-  const token = await requestToken({ grant_type: 'refresh_token', refresh_token: row.refresh_token })
-  db.run('UPDATE accounts SET access_token = ?, expires_at = ? WHERE id = ?', [
-    token.access_token ?? null,
-    Date.now() + (token.expires_in ?? 0) * 1000,
-    row.id,
-  ])
-  return token.access_token ?? ''
+  const refreshToken = secrets.get(refreshTokenOf(row.id))
+  if (!refreshToken) throw new Error(`The sign-in for ${row.email} is missing. Connect the account again in Settings.`)
+  return remember(row.id, await requestToken({ grant_type: 'refresh_token', refresh_token: refreshToken }))
 }
 
 const accessToken = async (account: string, force = false): Promise<string> => {
   const row = accountRow(account)
   if (!row) throw new Error(`No connected account ${account}`)
-  if (!force && row.access_token && row.expires_at - Date.now() > 60_000) return row.access_token
+  const held = live.get(account)
+  if (!force && held && held.token !== '' && held.expiresAt - Date.now() > 60_000) return held.token
   return refresh(row)
 }
 

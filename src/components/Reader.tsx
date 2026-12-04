@@ -114,6 +114,8 @@ export const Reader = ({ thread, accountLabel, header, onAct, onReply }: Props) 
                 {message.address && message.address !== message.from && (
                   <span className="to">{message.address}</span>
                 )}
+                {/* Gmail could not tie this mail to the domain it claims to come from. */}
+                {message.unverified && <span className="to">(not verified)</span>}
                 <span className="to">
                   {message.mine ? 'from' : 'to'} {accountLabel}
                 </span>
