@@ -86,18 +86,47 @@ const staysInView = (thread: Thread, view: View, searching: boolean): boolean =>
   return true
 }
 
-/** Apply an action to the list straight away, before the server confirms it. */
-const applyAction = (state: State, account: string, id: string, action: ThreadAction): ThreadList | null => {
-  if (!state.list) return null
-  const searching = (state.query?.trim() ?? '') !== ''
-  const before = state.list.threads.find((thread) => thread.account === account && thread.id === id)
-  const threads = state.list.threads
+/** One action applied to a list: the thread changes, leaves the view if it no longer belongs, and the count follows. */
+const applyToList = (
+  list: ThreadList,
+  view: View,
+  query: string | null,
+  account: string,
+  id: string,
+  action: ThreadAction,
+): ThreadList => {
+  const searching = (query?.trim() ?? '') !== ''
+  const before = list.threads.find((thread) => thread.account === account && thread.id === id)
+  const threads = list.threads
     .map((thread) => (thread === before ? { ...thread, ...FLAGS[action] } : thread))
-    .filter((thread) => staysInView(thread, state.view, searching))
+    .filter((thread) => staysInView(thread, view, searching))
   const after: Thread | undefined = before && { ...before, ...FLAGS[action] }
   const counted = (thread: Thread | undefined): number => (thread?.inInbox && thread.unread ? 1 : 0)
-  return { ...state.list, threads, unread: Math.max(0, state.list.unread - counted(before) + counted(after)) }
+  return { ...list, threads, unread: Math.max(0, list.unread - counted(before) + counted(after)) }
 }
+
+/** Apply an action to the list straight away, before the server confirms it. */
+const applyAction = (state: State, account: string, id: string, action: ThreadAction): ThreadList | null =>
+  state.list && applyToList(state.list, state.view, state.query, account, id, action)
+
+/** An action taken in the app whose effect a list from the server may not show yet. */
+export interface PendingAction {
+  readonly account: string
+  readonly id: string
+  readonly action: ThreadAction
+}
+
+/**
+ * Lay actions over a list from the server that was asked for before the server
+ * finished them. Without this, a list fetched after one quick click comes back
+ * without the next click's change, and that row flips back until the next fetch.
+ */
+export const withPending = (
+  list: ThreadList,
+  where: Pick<State, 'view' | 'query'>,
+  pending: readonly PendingAction[],
+): ThreadList =>
+  pending.reduce((shown, step) => applyToList(shown, where.view, where.query, step.account, step.id, step.action), list)
 
 export const reduce = (state: State, action: Action): State => {
   switch (action.type) {

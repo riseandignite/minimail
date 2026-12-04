@@ -7,7 +7,7 @@ import { Help } from './components/Help'
 import { Reader } from './components/Reader'
 import { Settings } from './components/Settings'
 import { ThreadList } from './components/ThreadList'
-import { initialState, listKey, reduce, type Screen } from './store'
+import { initialState, listKey, reduce, withPending, type PendingAction, type Screen } from './store'
 
 const VIEWS: readonly View[] = ['inbox', 'spam', 'sent']
 
@@ -48,21 +48,51 @@ export const App = () => {
 
   // --- Loading --------------------------------------------------------------
 
+  // Orders thread actions against list fetches. Each action is kept, by thread,
+  // with the tick at which the server finished it (null while in flight). A list
+  // asked for before that tick cannot show it, so the action is laid over it.
+  const clock = useRef(0)
+  const pending = useRef(new Map<string, PendingAction & { readonly done: number | null }>())
+  // Tick of the newest list put on screen; an older answer arriving late is dropped.
+  const shownAt = useRef(0)
+
+  /** Tell the server about an action, keeping it visible until a list fetched after it lands. */
+  const sendAction = async (account: string, id: string, action: ThreadAction): Promise<void> => {
+    const key = `${account}:${id}`
+    const entry = { account, id, action, done: null }
+    pending.current.set(key, entry)
+    try {
+      await api.act(account, id, action)
+    } finally {
+      // A newer action on the same thread replaces this one; leave that alone.
+      if (pending.current.get(key) === entry) pending.current.set(key, { ...entry, done: ++clock.current })
+    }
+  }
+
   const refresh = useCallback(async () => {
     const asked = latest.current
     if (!asked.app || asked.app.accounts.length === 0) return
     const askedKey = listKey(asked)
+    const askedAt = ++clock.current
     let result: Listing
     try {
-      result = await api.threads(asked.view, asked.account, asked.query?.trim() ?? '')
+      const answer = await api.threads(asked.view, asked.account, asked.query?.trim() ?? '')
+      if (askedAt < shownAt.current) return
+      const unseen = [...pending.current.values()].filter((step) => step.done === null || step.done > askedAt)
+      result = withPending(answer, asked, unseen)
       cache.current.set(askedKey, result)
+      // Actions finished before this list was asked for are in it now.
+      for (const [key, step] of pending.current) if (step.done !== null && step.done < askedAt) pending.current.delete(key)
     } catch (error) {
       const shown = latest.current.list
       const count = latest.current.unread?.count ?? shown?.unread ?? 0
       result = { threads: shown?.threads ?? [], unread: count, problem: errorText(error) }
     }
     // Ignore the answer if the user has moved to another view meanwhile.
-    if (listKey(latest.current) === askedKey) dispatch({ type: 'list', list: result, fresh: true })
+    if (listKey(latest.current) === askedKey) {
+      shownAt.current = askedAt
+      dispatch({ type: 'list', list: result, fresh: true })
+    }
     if (asked.query === null) void prefetch(asked.account)
   }, [])
 
@@ -172,7 +202,7 @@ export const App = () => {
       })
     }
     try {
-      await api.act(thread.account, thread.id, action)
+      await sendAction(thread.account, thread.id, action)
     } catch (error) {
       dispatch({ type: 'toast', toast: { text: `That did not work: ${errorText(error)}` } })
     }
@@ -183,7 +213,7 @@ export const App = () => {
     const step = state.toast?.undo
     dispatch({ type: 'toast', toast: null })
     if (!step) return
-    await api.act(step.account, step.id, step.action).catch(() => undefined)
+    await sendAction(step.account, step.id, step.action).catch(() => undefined)
     void refresh()
   }
 
