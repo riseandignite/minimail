@@ -35,6 +35,7 @@ import {
 import { demoAccounts, demoMailbox } from './demo'
 import { gmailbox, PART_ID } from './gmail'
 import { logo } from './logos'
+import { agentKey, agentsEnabled, mcp, setAgentsEnabled } from './mcp'
 import { finishSignIn, forget, googleClient, revoke, signInUrl } from './google'
 import { ReplyChanged, type FileToSend, type Mailbox } from './mailbox'
 import { CLIENT_SECRET, moveOldSecrets, secrets } from './secrets'
@@ -391,6 +392,8 @@ const state = async (): Promise<AppState> => {
       secretsIn: secrets.place(),
       tagMail: tagMailEnabled(),
       autoSpam: kv.flag('auto_spam', false),
+      agents: agentsEnabled(),
+      ...(agentsEnabled() ? { agentKey: agentKey() ?? '' } : {}),
       ...(IN_APP ? { openIn: openIn() } : {}),
       ...(appControls ? { startAtLogin: appControls.startsAtLogin() } : {}),
       ...(setupError ? { authError: setupError } : {}),
@@ -408,6 +411,9 @@ export const server = Bun.serve({
 
     '/api/state': { GET: api(async () => json(await state())) },
 
+    // For Claude Code, Codex and other agents on this Mac. See mcp.ts.
+    '/mcp': mcp({ mailbox, accounts, knownHost: (host) => ALLOWED_HOSTS.has(host) }),
+
     '/api/settings': {
       PUT: api(async (request) => {
         const fields = await body(request)
@@ -415,6 +421,7 @@ export const server = Bun.serve({
         if (typeof fields.autoSpam === 'boolean' && fields.autoSpam !== kv.flag('auto_spam', false)) taggingGeneration++
         if (typeof fields.tagMail === 'boolean') kv.set('tag_mail', fields.tagMail ? '1' : '0')
         if (typeof fields.autoSpam === 'boolean') kv.set('auto_spam', fields.autoSpam ? '1' : '0')
+        if (typeof fields.agents === 'boolean') setAgentsEnabled(fields.agents)
         if (appControls && typeof fields.startAtLogin === 'boolean') appControls.setStartsAtLogin(fields.startAtLogin)
         const place = fields.openIn
         if (IN_APP && (place === 'window' || place === 'browser') && place !== openIn()) {

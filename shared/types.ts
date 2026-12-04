@@ -112,6 +112,10 @@ export interface Settings {
   readonly tagMail: boolean
   /** Move an individually confirmed unread incoming message into Spam. */
   readonly autoSpam: boolean
+  /** Let agents such as Claude Code and Codex use the mail through /mcp (server/mcp.ts). */
+  readonly agents: boolean
+  /** The key agents must send, while `agents` is on. */
+  readonly agentKey?: string
   /** Only in the Mac app: whether it shows Minimail in its own window or in the default browser. */
   readonly openIn?: OpenIn
   /** Only in the Mac app: whether it starts, quietly, when you log in. */

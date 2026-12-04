@@ -135,6 +135,49 @@ const GoogleSetup = ({ onApp }: { readonly onApp: Props['onApp'] }) => {
   )
 }
 
+/** Text to paste somewhere else, with a button that copies it. */
+const Command = ({ label, text }: { readonly label: string; readonly text: string }) => {
+  const [copied, setCopied] = useState(false)
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    } catch {
+      // Without clipboard access the text can still be selected with one click.
+    }
+  }
+  return (
+    <div className="setting">
+      <span className="faint">
+        {label} · <button type="button" onClick={() => void copy()}>{copied ? 'Copied' : 'Copy'}</button>
+      </span>
+      <pre className="command">{text}</pre>
+    </div>
+  )
+}
+
+/** How to connect Claude Code and Codex, with this server's address and the key filled in. */
+const AgentSetup = ({ agentKey }: { readonly agentKey: string }) => {
+  const url = `${window.location.origin}/mcp`
+  return (
+    <>
+      <Command
+        label="Claude Code: run in Terminal"
+        text={`claude mcp add --scope user --transport http minimail ${url} --header "Authorization: Bearer ${agentKey}"`}
+      />
+      <Command
+        label="Codex: add to ~/.codex/config.toml"
+        text={`[mcp_servers.minimail]\nurl = "${url}"\nhttp_headers = { "Authorization" = "Bearer ${agentKey}" }`}
+      />
+      <p className="faint">
+        The key is a password to all your mail. To lock out every agent that has it, turn this off and on again:
+        that makes a new key.
+      </p>
+    </>
+  )
+}
+
 /** A setting: its name and state on one line, and what it does right under it, in the same gray. */
 const Switch = ({
   label,
@@ -215,6 +258,18 @@ export const Settings = ({ app, header, onApp }: Props) => {
                 ' Open Terminal, run “claude” and sign in again; Minimail retries within five minutes.'}
             </p>
           )}
+        </section>
+
+        <section>
+          <h2>Agents</h2>
+          <Switch label="Let agents use your mail" on={settings.agents} onChange={(agents) => void change({ agents })}>
+            <p className="faint">
+              Claude Code, Codex and other agents on this Mac can search, read, send and archive mail in every
+              connected account, while Minimail is running. They need the key below. Mail is written by strangers,
+              so a message can try to talk an agent into sending or forwarding things: keep an eye on what it does.
+            </p>
+          </Switch>
+          {settings.agents && settings.agentKey && <AgentSetup agentKey={settings.agentKey} />}
         </section>
 
         {accounts.length > 0 && (

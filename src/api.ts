@@ -22,6 +22,7 @@ const send = <T>(path: string, body: unknown, method = 'POST'): Promise<T> =>
 export interface SettingsChange {
   readonly tagMail?: boolean
   readonly autoSpam?: boolean
+  readonly agents?: boolean
   readonly openIn?: OpenIn
   readonly startAtLogin?: boolean
   readonly googleClientId?: string

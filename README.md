@@ -114,6 +114,61 @@ no settings, in an empty folder (`server/claude.ts`).
 - **models**: `haiku` for tags and drafts, `sonnet` for summaries. change them
   with `MINIMAIL_MODEL_FAST`, `MINIMAIL_MODEL_DRAFT` and `MINIMAIL_MODEL_WRITING`.
 
+## agents
+
+claude code, codex and other agents on your mac can use your mail through
+minimail, across every connected account. from a fresh fork to asking claude
+about your inbox:
+
+1. build and open the app: `bun install`, then `bun run app` (see "mac app").
+   without the app, `bun start` serves it at http://localhost:8787.
+2. connect gmail: settings, then the google setup and "connect a gmail account"
+   for each address (see "use it with gmail").
+3. install [claude code](https://claude.com/claude-code) and run `claude` once
+   to sign in.
+4. in minimail, turn on settings › agents › let agents use your mail. it shows
+   a key and the line to paste in terminal, with your address and key filled in:
+
+   ```bash
+   claude mcp add --scope user --transport http minimail http://127.0.0.1:8790/mcp --header "Authorization: Bearer <key>"
+   ```
+
+   `--scope user` makes it available in every project, not one folder. the
+   code tab of the claude desktop app uses the same setup.
+5. check it: `claude mcp list` shows `minimail` as connected. then ask, in any
+   session, "what's unread across my inboxes?"
+
+for codex, paste the other block from settings into `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.minimail]
+url = "http://127.0.0.1:8790/mcp"
+http_headers = { "Authorization" = "Bearer <key>" }
+```
+
+claude asks before each tool call. to let it read without asking but still ask
+before it sends, add to `~/.claude/settings.json`:
+
+```json
+{ "permissions": { "allow": ["mcp__minimail__list_accounts", "mcp__minimail__search_threads", "mcp__minimail__read_thread"] } }
+```
+
+it is an mcp server (streamable http, json answers, no sessions) inside
+minimail's own server, so it works only while minimail runs: "start when you
+log in" keeps it there. claude.ai on the web or phone cannot reach it, since it
+listens on your mac alone. the tools: `list_accounts`, `search_threads` (gmail
+search syntax), `read_thread`, `send_email`, `reply_to_thread`, `update_thread`
+(archive, spam, inbox, read, unread). sending happens at once, from the account
+you name, with its signature. no attachments yet.
+
+- off until you turn it on. turning it off forgets the key; on again makes a
+  new one, which locks out every agent that had the old one.
+- the key is checked on every request. requests a browser marks as coming from
+  a page, minimail's own included, are refused, so a web page cannot use it.
+- mail is written by strangers. an agent with your shell that reads it can be
+  talked into sending or forwarding things. the tools tell the agent to treat
+  mail as data, which helps but is not a wall: watch what it sends.
+
 ## where your data lives
 
 - sign-in keys: the macos keychain, service `Minimail`. elsewhere, or with
@@ -182,6 +237,7 @@ settings, or revoke at https://myaccount.google.com/permissions.
 server/mailbox.ts   what a mail source must do. gmail.ts and demo.ts implement it
 server/gmail.ts     gmail: list, read, label, send
 server/claude.ts    the one place a model is called, and how it is fenced in
+server/mcp.ts       agents' way in: the /mcp endpoint, its key and its tools
 server/text.ts      html email to plain text, and back to raw mail
 server/index.ts     routes, request checks, background tagging
 src/store.ts        all interface state, one reducer
