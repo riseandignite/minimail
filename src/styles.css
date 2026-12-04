@@ -190,7 +190,8 @@ textarea:focus-visible {
 
 .tools button,
 .reply-actions button,
-.settings button {
+.settings button,
+.files > button {
   color: var(--soft);
   white-space: nowrap;
 }
@@ -202,7 +203,8 @@ textarea:focus-visible {
 }
 
 .reply-actions button:disabled,
-.settings button:disabled {
+.settings button:disabled,
+.files > button:disabled {
   color: var(--faint);
 }
 
@@ -235,6 +237,7 @@ textarea:focus-visible {
   .msg-head button:hover,
   .reply-actions button:not(:disabled):hover,
   .settings button:not(:disabled):hover,
+  .files > button:not(:disabled):hover,
   .toast button:hover {
     color: var(--ink);
   }
