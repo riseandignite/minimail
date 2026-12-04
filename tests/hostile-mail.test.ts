@@ -143,6 +143,8 @@ mock.module('../server/google', () => ({
     return {}
   },
   gmail: async (_account: string, path: string, init: { body?: string } = {}) => {
+    // Gmail's search matches whole words, so here a search finds nothing at all.
+    if (path.startsWith('/threads?') && path.includes('q=')) return { threads: [] }
     if (path.startsWith('/threads?')) return { threads: THREADS.map(({ id, historyId }) => ({ id, historyId })) }
     if (path.startsWith('/labels/')) return { threadsUnread: 0 }
     if (path.startsWith('/messages/') && path.endsWith('/modify')) {
@@ -204,6 +206,15 @@ test('two lists asking for the same thread at once fetch it from Gmail only once
   expect(fetched).toEqual(['honest'])
   expect(one.threads.find((thread) => thread.id === 'honest')?.subject).toBe('Lunch')
   expect(two.threads.find((thread) => thread.id === 'honest')?.subject).toBe('Lunch')
+})
+
+test('a half-typed word finds fetched mail that Gmail search misses', async () => {
+  const ids = async (query: string) => (await gmailbox.list(ME, 'inbox', query)).threads.map((thread) => thread.id)
+  expect(await ids('lun')).toContain('honest')
+  expect(await ids('LUNCH')).toContain('honest')
+  // Every word must match, and search syntax is left to Gmail.
+  expect(await ids('lun zzzz')).not.toContain('honest')
+  expect(await ids('subject:lun')).toEqual([])
 })
 
 test('the address shown is the one in the header, not one hidden in an encoded name', () => {

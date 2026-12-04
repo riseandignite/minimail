@@ -5,6 +5,7 @@ import type { Account, Attachment, Thread, ThreadAction, View } from '../shared/
 import { DEMO, aiRow, saveTag } from './db'
 import { ACCOUNTS, THREADS, type Thread as DemoThread } from './demoData'
 import { checkReplyTarget } from './mailbox'
+import { matchesQuery } from './search'
 import type { FileToSend, Mailbox } from './mailbox'
 
 export const demoAccounts: readonly Account[] = ACCOUNTS.map(({ id, label, email }) => ({
@@ -115,16 +116,10 @@ const inView = (thread: Thread, view: View): boolean =>
       ? thread.inSpam
       : thread.messages.some((message) => message.mine)
 
-const matches = (thread: Thread, query: string): boolean => {
-  const needle = query.toLowerCase()
-  return (
-    !thread.inSpam &&
-    (thread.subject.toLowerCase().includes(needle) ||
-      thread.messages.some(
-        (message) => message.from.toLowerCase().includes(needle) || message.body.toLowerCase().includes(needle),
-      ))
-  )
-}
+// The same matching as for cached Gmail threads: each word typed starts a word in the mail.
+const matches = (thread: Thread, query: string): boolean =>
+  !thread.inSpam &&
+  matchesQuery([thread.subject, ...thread.messages.flatMap((message) => [message.from, message.body])], query)
 
 const change = (id: string, update: (thread: Thread) => Thread): void => {
   threads = threads.map((thread) => (thread.id === id ? update(thread) : thread))

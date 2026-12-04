@@ -7,6 +7,7 @@ import { MailLimit, LIMITED_BODY } from './mailLimits'
 import { logoDomain } from './logos'
 import { gmail, gmailUpload } from './google'
 import { checkReplyTarget } from './mailbox'
+import { isPlainQuery, matchesQuery, words } from './search'
 import type { AttachmentFile, Mailbox, NewMail } from './mailbox'
 import {
   buildMessage,
@@ -489,6 +490,45 @@ const deliver = async (account: string, mail: Outgoing, threadId?: string): Prom
   }
 }
 
+/**
+ * Cached threads where every word of the query starts a word in the mail, most
+ * recent first. Gmail's own search matches whole words only, so without this a
+ * half-typed word finds almost nothing. Like Gmail's search, it leaves out
+ * threads that are only in spam or the trash.
+ */
+const searchCache = (account: string, query: string): StoredThread[] => {
+  // LIKE narrows the rows before any is parsed. It ignores case only for
+  // ASCII, so a word with other letters is checked on the parsed thread alone.
+  const ascii = words(query).filter((word) => /^[a-z0-9]+$/.test(word))
+  const rows = db
+    .query<{ json: string }, string[]>(
+      `SELECT json FROM threads WHERE account = ?${ascii.map(() => ' AND json LIKE ?').join('')}`,
+    )
+    .all(account, ...ascii.map((word) => `%${word}%`))
+  const last = (thread: StoredThread): number => thread.messages[thread.messages.length - 1]?.at ?? 0
+  return rows
+    .map(({ json }) => JSON.parse(json) as StoredThread)
+    .filter(
+      (thread) =>
+        thread.messages.some((message) => !message.labels.includes('SPAM') && !message.labels.includes('TRASH')) &&
+        matchesQuery(
+          [
+            thread.subject,
+            ...thread.messages.flatMap((message) => [
+              message.from,
+              message.fromEmail,
+              message.to,
+              message.body,
+              ...message.attachments.map((attachment) => attachment.name),
+            ]),
+          ],
+          query,
+        ),
+    )
+    .toSorted((a, b) => last(b) - last(a))
+    .slice(0, PAGE)
+}
+
 export const gmailbox: Mailbox = {
   async list(account, view, query): Promise<ThreadList> {
     const params = new URLSearchParams({ maxResults: String(PAGE) })
@@ -508,8 +548,13 @@ export const gmailbox: Mailbox = {
         () => null,
       ),
     )
-    const threads = read.filter((thread) => thread !== null)
-    const lost = read.length - threads.length
+    const found = read.filter((thread) => thread !== null)
+    const lost = read.length - found.length
+    const seen = new Set(found.map((thread) => thread.id))
+    const local = query !== '' && isPlainQuery(query)
+      ? searchCache(account, query).filter((thread) => !seen.has(thread.id)).map((thread) => toThread(account, thread))
+      : []
+    const threads = [...found, ...local]
     return {
       threads,
       unread: inbox.threadsUnread ?? 0,
