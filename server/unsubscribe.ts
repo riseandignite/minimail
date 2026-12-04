@@ -70,9 +70,19 @@ const UNSUBSCRIBE_WORDS = [
   'відписатися',
 ]
 
+const MAIL_SETTINGS =
+  /\b(?:e-?mail|notification|newsletter|subscription|mailing|communication)s?\s+(?:preferences|settings)\b|preferencje\s+e-?mail|ustawienia\s+(?:powiadomień|e-?mail)|настройки\s+(?:рассылки|уведомлений|почты)/u
+
+const linkWords = (label: string): string => label.toLowerCase().replace(/\s+/g, ' ').trim()
+
 const saysUnsubscribe = (label: string): boolean => {
-  const words = label.toLowerCase().replace(/\s+/g, ' ').trim()
+  const words = linkWords(label)
   return words.length <= 80 && UNSUBSCRIBE_WORDS.some((word) => words.includes(word))
+}
+
+const saysMailSettings = (label: string): boolean => {
+  const words = linkWords(label)
+  return words.length <= 80 && MAIL_SETTINGS.test(words)
 }
 
 const webPage = (href: string): string | null => {
@@ -80,9 +90,13 @@ const webPage = (href: string): string | null => {
   return url && (url.protocol === 'https:' || url.protocol === 'http:') && url.username === '' && url.password === '' ? url.href : null
 }
 
+const lastLinkSaying = (body: string, says: (label: string) => boolean): string | null => {
+  const found = segments(body).findLast((segment) => segment.kind === 'link' && says(segment.text))
+  return found?.kind === 'link' ? webPage(found.href) : null
+}
+
 export const unsubscribeLink = (body: string): StoredUnsubscribe | null => {
-  const found = segments(body).findLast((segment) => segment.kind === 'link' && saysUnsubscribe(segment.text))
-  const url = found?.kind === 'link' ? webPage(found.href) : null
+  const url = lastLinkSaying(body, saysUnsubscribe) ?? lastLinkSaying(body, saysMailSettings)
   return url === null ? null : { via: 'web', url }
 }
 

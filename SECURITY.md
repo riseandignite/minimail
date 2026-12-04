@@ -51,7 +51,8 @@ issue.
   emails the list address from your account, taking only the subject and body
   from the header. failing both, it opens the sender's page in your browser:
   the header's, or else the last link in the message whose words say
-  unsubscribe, the same as clicking it yourself.
+  unsubscribe, or else one that says email preferences or settings, the same
+  as clicking it yourself.
   the button says where it goes; if that changes before you click, nothing is
   sent.
 

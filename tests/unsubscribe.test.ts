@@ -96,3 +96,14 @@ test('no link, a link that only mentions it in passing, or one to this computer 
   expect(unsubscribeLink(encodeLink('Unsubscribe', 'http://127.0.0.1:8787/api/accounts/remove'))).toBeNull()
   expect(unsubscribeLink(encodeLink('Unsubscribe', 'mailto:stop@x.example'))).toBeNull()
 })
+
+test('with no unsubscribe link, an email settings link is the next best page', () => {
+  for (const label of ['Email preferences', 'manage email preferences ›', 'Edit email settings', 'Notification preferences', 'Ustawienia powiadomień', 'Настройки рассылки']) {
+    expect(unsubscribeLink(`Footer ${encodeLink(label, 'https://x.example/settings')}`)).toEqual({ via: 'web', url: 'https://x.example/settings' })
+  }
+  const both = `${encodeLink('Unsubscribe', 'https://x.example/unsub')} · ${encodeLink('Email preferences', 'https://x.example/settings')}`
+  expect(unsubscribeLink(both)).toEqual({ via: 'web', url: 'https://x.example/unsub' })
+  for (const label of ['Manage your subscriptions', 'Cookie preferences', 'Account settings', 'purchasing an AI subscription']) {
+    expect(unsubscribeLink(encodeLink(label, 'https://x.example/other'))).toBeNull()
+  }
+})
