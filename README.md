@@ -35,18 +35,32 @@ open http://localhost:8787. invented mail, nothing connected.
 
 ## use it
 
+two ways to run it on your mail. both need [bun](https://bun.sh), share
+`~/.minimail`, and should not run at the same time.
+
+**mac app.** its own window, keeps running when you close it, can start at
+login.
+
 ```bash
 bun run app
 ```
 
 builds `Minimail.app` into `/Applications` and opens it. run it again after
-pulling changes. you need a mac and [bun](https://bun.sh). the first build adds
-`~/.hutch/bin` to your `PATH` in `~/.zshrc`.
+pulling changes. the first build adds `~/.hutch/bin` to your `PATH` in
+`~/.zshrc`. settings › mac app can open it in your browser instead of the
+window.
 
-without the app: `bun start`, then open the link it prints.
+**browser.** no build, nothing installed. runs while the terminal does.
 
-settings walks you through connecting gmail. minimail asks google for one
-permission, `gmail.modify`.
+```bash
+bun start
+```
+
+open the link it prints. the link works once; after that,
+http://127.0.0.1:8787 opens it until the server stops.
+
+either way, settings walks you through connecting gmail. minimail asks google
+for one permission, `gmail.modify`.
 
 ## claude and agents
 
