@@ -161,9 +161,9 @@ test('an attachment is only ever a download, never a page of Minimail', () => wi
 }))
 
 test('a new message is sent to checked addresses, signed, and with its files', () => withServer(async (dir, origin) => {
-  const signed: AppState = await (await request(origin, 'accounts/signature', { id: owner, signature: 'Nikita\u202e\n\n\n\nminimail.example' })).json()
+  const signed: AppState = await (await request(origin, 'accounts/signature', { id: owner, signature: 'John\u202e\n\n\n\nminimail.example' })).json()
   // Hidden characters and runs of blank lines do not survive into a signature.
-  expect(signed.accounts[0]?.signature).toBe('Nikita\n\nminimail.example')
+  expect(signed.accounts[0]?.signature).toBe('John\n\nminimail.example')
 
   const mail = {
     account: owner, to: 'Maya <maya@example.test>, jo@example.test', cc: 'sam@example.test', bcc: '', subject: 'Plans',
@@ -183,7 +183,7 @@ test('a new message is sent to checked addresses, signed, and with its files', (
   expect(upload).not.toContain('Bcc:')
   expect(upload).toContain('filename="notes.txt"')
   const text = /charset="UTF-8"\r\nContent-Transfer-Encoding: base64\r\n\r\n([A-Za-z0-9+/=\r\n]+?)\r\n--/.exec(upload)?.[1] ?? ''
-  expect(Buffer.from(text, 'base64').toString()).toBe('See attached.\r\n\r\n-- \r\nNikita\r\n\r\nminimail.example')
+  expect(Buffer.from(text, 'base64').toString()).toBe('See attached.\r\n\r\n-- \r\nJohn\r\n\r\nminimail.example')
 }))
 
 test('a logo is never fetched for a name that is not a plain site', () => withServer(async (_dir, origin) => {

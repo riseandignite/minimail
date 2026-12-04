@@ -5,13 +5,17 @@ export type AccountId = 'personal' | 'work' | 'studio'
 
 export interface Account {
   readonly id: AccountId
+  readonly email: string
   readonly label: string
 }
 
+// Labelled the way a real account is: by the address before the @ (server/google.ts).
+const account = (id: AccountId, email: string): Account => ({ id, email, label: email.split('@')[0] ?? email })
+
 export const ACCOUNTS: readonly Account[] = [
-  { id: 'personal', label: 'Personal' },
-  { id: 'work', label: 'Work' },
-  { id: 'studio', label: 'Studio' },
+  account('personal', 'john.doe@example.com'),
+  account('work', 'john@work.example'),
+  account('studio', 'hello@studio.example'),
 ]
 
 export const accountLabel = (id: AccountId): string =>
@@ -126,12 +130,12 @@ export const THREADS: readonly Thread[] = [
         from: 'You',
         mine: true,
         hours: 27,
-        body: 'Hi Maya,\n\nSigned and attached. Can you confirm the new term starts on the 1st and that the rate stays flat for the full 24 months?\n\nThanks,\nNikita',
+        body: 'Hi Maya,\n\nSigned and attached. Can you confirm the new term starts on the 1st and that the rate stays flat for the full 24 months?\n\nThanks,\nJohn',
       },
       {
         from: 'Maya Chen',
         hours: 0.4,
-        body: 'Hi Nikita,\n\nThe countersigned copy is attached. The new term starts January 1 and the rate is fixed for all 24 months, as in clause 4.2.\n\nOne thing I need from you: the updated certificate of insurance before the 15th. The landlord will not release the deposit adjustment without it.\n\nMaya',
+        body: 'Hi John,\n\nThe countersigned copy is attached. The new term starts January 1 and the rate is fixed for all 24 months, as in clause 4.2.\n\nOne thing I need from you: the updated certificate of insurance before the 15th. The landlord will not release the deposit adjustment without it.\n\nMaya',
       },
     ],
     {
@@ -172,7 +176,7 @@ export const THREADS: readonly Thread[] = [
       {
         from: 'Daniel Okafor',
         hours: 2.1,
-        body: 'Moved to Thursday 3pm, same room.\n\nNikita, you have the first twenty minutes for onboarding. Priya follows with the pricing page. I will send the updated invite shortly.',
+        body: 'Moved to Thursday 3pm, same room.\n\nJohn, you have the first twenty minutes for onboarding. Priya follows with the pricing page. I will send the updated invite shortly.',
       },
     ],
     {
@@ -211,7 +215,7 @@ export const THREADS: readonly Thread[] = [
       {
         from: 'Priya Raman',
         hours: 46,
-        body: 'Hi Nikita,\n\nVersion 3 is in the shared folder. Legal accepted most of our changes. Two points are still open.\n\nFirst, the liability cap. They want it at twelve months of fees and we asked for twenty-four. I think eighteen is where this lands.\n\nSecond, the termination notice. They moved it from thirty days to sixty. I am fine with sixty if we get the same in return.\n\nIf you agree on both, I will send it back tomorrow morning.\n\nPriya',
+        body: 'Hi John,\n\nVersion 3 is in the shared folder. Legal accepted most of our changes. Two points are still open.\n\nFirst, the liability cap. They want it at twelve months of fees and we asked for twenty-four. I think eighteen is where this lands.\n\nSecond, the termination notice. They moved it from thirty days to sixty. I am fine with sixty if we get the same in return.\n\nIf you agree on both, I will send it back tomorrow morning.\n\nPriya',
       },
     ],
     {
@@ -251,11 +255,11 @@ export const THREADS: readonly Thread[] = [
       body: 'Water will be off in all units on Friday between 10am and noon while the riser valve on the third floor is replaced.',
     },
   ]),
-  thread('t11', 'work', 'inbox', false, 'Intro: Nikita and Jonas', [
+  thread('t11', 'work', 'inbox', false, 'Intro: John and Jonas', [
     {
       from: 'Sofia Marques',
       hours: 98,
-      body: 'Nikita, meet Jonas. He ran payments at a marketplace about your size and has opinions about the migration you are planning.\n\nJonas, Nikita is the person I mentioned. I will let you two take it from here.',
+      body: 'John, meet Jonas. He ran payments at a marketplace about your size and has opinions about the migration you are planning.\n\nJonas, John is the person I mentioned. I will let you two take it from here.',
     },
   ]),
   thread('t12', 'personal', 'inbox', false, 'Your November statement is ready', [
@@ -290,7 +294,7 @@ export const THREADS: readonly Thread[] = [
       {
         from: 'Brightloop Growth',
         hours: 3,
-        body: 'Hi Nikita, I noticed your team is hiring and wondered who handles outbound. We book qualified meetings for companies like yours. Worth a quick call this week?',
+        body: 'Hi John, I noticed your team is hiring and wondered who handles outbound. We book qualified meetings for companies like yours. Worth a quick call this week?',
       },
     ],
     { reason: 'Cold outreach' },
@@ -396,7 +400,7 @@ export const THREADS: readonly Thread[] = [
       from: 'You',
       mine: true,
       hours: 24,
-      body: 'Daniel,\n\nThree things I want to cover: the empty first screen, the permission prompt that fires too early, and the step we can delete outright.\n\nNikita',
+      body: 'Daniel,\n\nThree things I want to cover: the empty first screen, the permission prompt that fires too early, and the step we can delete outright.\n\nJohn',
     },
   ], { to: 'Daniel Okafor' }),
   thread('o2', 'personal', 'sent', false, 'Lisbon dates', [
@@ -412,7 +416,7 @@ export const THREADS: readonly Thread[] = [
       from: 'You',
       mine: true,
       hours: 100,
-      body: 'Hi Tom,\n\nInvoice 0031 for November is attached. Same terms as before.\n\nNikita',
+      body: 'Hi Tom,\n\nInvoice 0031 for November is attached. Same terms as before.\n\nJohn',
     },
   ], { to: 'Tom Alvarez' }),
 ]

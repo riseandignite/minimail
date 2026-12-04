@@ -7,10 +7,10 @@ import { ACCOUNTS, THREADS, type Thread as DemoThread } from './demoData'
 import { checkReplyTarget } from './mailbox'
 import type { FileToSend, Mailbox } from './mailbox'
 
-export const demoAccounts: readonly Account[] = ACCOUNTS.map(({ id, label }) => ({
+export const demoAccounts: readonly Account[] = ACCOUNTS.map(({ id, label, email }) => ({
   id,
   label,
-  email: `${id}@example.com`,
+  email,
   signature: '',
 }))
 
@@ -55,8 +55,8 @@ const encoder = new TextEncoder()
 // are), and whatever is sent while trying it.
 const files = new Map<string, readonly { readonly name: string; readonly data: Uint8Array }[]>(
   [
-    ['t1-0', 'lease-renewal-signed.txt', 'Lease renewal, 24 months from January 1.\nSigned: Nikita\n'],
-    ['t1-1', 'lease-renewal-countersigned.txt', 'Lease renewal, 24 months from January 1.\nSigned: Nikita\nCountersigned: Maya Chen\n'],
+    ['t1-0', 'lease-renewal-signed.txt', 'Lease renewal, 24 months from January 1.\nSigned: John\n'],
+    ['t1-1', 'lease-renewal-countersigned.txt', 'Lease renewal, 24 months from January 1.\nSigned: John\nCountersigned: Maya Chen\n'],
     ['o3-0', 'Invoice 0031.txt', 'Invoice 0031\nNovember, design work\nDue in 30 days.\n'],
   ].map(([id, name, text]) => [id as string, [{ name: name as string, data: encoder.encode(text) }]]),
 )
@@ -213,5 +213,5 @@ export const demoMailbox: Mailbox = {
     return updated
   },
 
-  ownerName: () => 'Nikita',
+  ownerName: () => 'John',
 }
