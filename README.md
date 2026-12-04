@@ -139,3 +139,7 @@ src/styles.css      the whole stylesheet
 - Opening or sending attachments (their names are listed).
 - Drafts saved to Gmail, signatures, CC and BCC.
 - A login for using it from a phone over a network.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
