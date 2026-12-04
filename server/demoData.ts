@@ -1,3 +1,5 @@
+import type { Unsubscribe } from '../shared/types'
+
 export type AccountId = 'personal' | 'work' | 'studio'
 
 export interface Account {
@@ -39,6 +41,7 @@ export interface Thread {
   readonly to?: string
   readonly reason?: string
   readonly summary?: string
+  readonly unsubscribe?: Unsubscribe
   readonly messages: readonly Message[]
 }
 
@@ -63,7 +66,7 @@ const thread = (
   unread: boolean,
   subject: string,
   messages: readonly Draft[],
-  extra: { reason?: string; summary?: string; to?: string } = {},
+  extra: { reason?: string; summary?: string; to?: string; unsubscribe?: Unsubscribe } = {},
 ): Thread => ({
   id,
   account,
@@ -316,7 +319,7 @@ export const THREADS: readonly Thread[] = [
         original: NEWSLETTER,
       },
     ],
-    { reason: 'Newsletter' },
+    { reason: 'Newsletter', unsubscribe: { via: 'post', to: 'fieldnotes.example' } },
   ),
   thread(
     's4',
@@ -331,7 +334,7 @@ export const THREADS: readonly Thread[] = [
         body: 'Our winter sale starts today. Sofas, shelving and lighting are reduced until the end of the month.',
       },
     ],
-    { reason: 'Promotion' },
+    { reason: 'Promotion', unsubscribe: { via: 'mail', to: 'unsubscribe@nordhaus.example' } },
   ),
   thread(
     's5',
@@ -361,7 +364,7 @@ export const THREADS: readonly Thread[] = [
         body: 'Your 2,300 points expire on December 31. Redeem them before then to keep their value.',
       },
     ],
-    { reason: 'Promotion' },
+    { reason: 'Promotion', unsubscribe: { via: 'web', to: 'https://rewards.harbour.example/preferences' } },
   ),
   thread(
     's7',

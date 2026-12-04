@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
-import type { AppState, OutgoingFile, Thread, ThreadAction, ThreadList as Listing, View } from '../shared/types'
+import type { AppState, OutgoingFile, Thread, ThreadAction, ThreadList as Listing, Unsubscribe, View } from '../shared/types'
 import { api, ChangedReply, errorText, Locked } from './api'
 import { Compose } from './components/Compose'
 import { Header, type HeaderProps } from './components/Header'
@@ -234,15 +234,24 @@ export const App = () => {
     dispatch({ type: 'cursorOn', account: thread.account, id: thread.id })
   }
 
-  const perform = (thread: Thread, action: ThreadAction) => {
+  const perform = (thread: Thread, action: ThreadAction, archived = 'Archived') => {
     const next = screen.kind === 'thread' && DONE.has(action) ? neighbor(thread, 1) : undefined
     if (screen.kind === 'thread' && !next) back()
-    if (action === 'archive') void act(thread, 'archive', { text: 'Archived', undo: 'inbox' })
+    if (action === 'archive') void act(thread, 'archive', { text: archived, undo: 'inbox' })
     else if (action === 'spam') void act(thread, 'spam', { text: 'Moved to Spam', undo: 'inbox' })
     else if (action === 'inbox') {
       void act(thread, 'inbox', { text: 'Moved to inbox', undo: thread.inSpam ? 'spam' : 'archive' })
     } else void act(thread, action)
     if (next) openFromReader(next)
+  }
+
+  const unsubscribed = (thread: Thread, how: Unsubscribe) => {
+    const text = how.via === 'mail' ? `Unsubscribe sent to ${how.to}` : `Unsubscribed from ${how.to}`
+    const current = latest.current.screen
+    const stillOpen = current.kind === 'thread' && current.thread.account === thread.account && current.thread.id === thread.id
+    if (!thread.inInbox) dispatch({ type: 'toast', toast: { text } })
+    else if (stillOpen) perform(thread, 'archive', `${text}, and archived`)
+    else void act(thread, 'archive', { text: `${text}, and archived`, undo: 'inbox' })
   }
 
   const sendDraft = async () => {
@@ -429,6 +438,7 @@ export const App = () => {
           header={header}
           onAct={(action) => perform(openThread, action)}
           onReply={(body, files) => sendReply(openThread, body, files)}
+          onUnsubscribed={(how) => unsubscribed(openThread, how)}
         />
       )}
 

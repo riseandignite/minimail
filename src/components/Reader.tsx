@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { disguisedHost, segments, type Segment } from '../../shared/links'
-import type { Attachment, Message, OutgoingFile, Thread, ThreadAction } from '../../shared/types'
+import type { Attachment, Message, OutgoingFile, Thread, ThreadAction, Unsubscribe } from '../../shared/types'
 import { api, ChangedReply, errorText } from '../api'
 import { formatFull, formatSize, snippet } from '../format'
 import { Avatar, NOT_VERIFIED, unverified } from './Sender'
@@ -16,6 +16,7 @@ interface Props {
   readonly header: HeaderProps
   readonly onAct: (action: ThreadAction) => void
   readonly onReply: (body: string, files: readonly OutgoingFile[]) => Promise<void>
+  readonly onUnsubscribed: (how: Unsubscribe) => void
 }
 
 type Summary = { status: 'idle' } | { status: 'loading' } | { status: 'done'; text: string }
@@ -53,6 +54,20 @@ const toolsFor = (thread: Thread, onAct: Props['onAct']): Tool[] => {
     { label: 'Spam', onSelect: () => onAct('spam') },
     { label: 'Unread', onSelect: () => onAct('unread') },
   ]
+}
+
+const WAYS: Readonly<Record<Unsubscribe['via'], (to: string) => string>> = {
+  post: (to) => `Tells ${to} to stop sending you this, then archives it.`,
+  mail: (to) => `Sends an unsubscribe email to ${to} from this account, then archives it.`,
+  web: (to) => `Opens ${URL.parse(to)?.hostname ?? to} in your browser to unsubscribe.`,
+}
+
+const openOutside = (href: string): void => {
+  const link = document.createElement('a')
+  link.href = href
+  link.target = '_blank'
+  link.rel = 'noreferrer noopener'
+  link.click()
 }
 
 const Link = ({ link }: { readonly link: Extract<Segment, { kind: 'link' }> }) => {
@@ -136,7 +151,7 @@ const senderLine = (message: Message, accountLabel: string): string =>
     .filter((part) => part !== '')
     .join(' ')
 
-export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply }: Props) => {
+export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply, onUnsubscribed }: Props) => {
   const last = thread.messages[thread.messages.length - 1]
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(last ? [last.id] : []))
   const [reply, setReply] = useState('')
@@ -145,6 +160,8 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
   const [busy, setBusy] = useState<'drafting' | 'sending' | null>(null)
   const [note, setNote] = useState<string | null>(null)
   const [summary, setSummary] = useState<Summary>({ status: 'idle' })
+  const [unsubscribing, setUnsubscribing] = useState(false)
+  const [unsubscribeProblem, setUnsubscribeProblem] = useState<string | null>(null)
   const [original, setOriginal] = useState(originalWanted)
   const showsOriginal = (message: Message): boolean => original && message.html === true
   const [pictures, setPictures] = useState<ReadonlySet<string>>(() => new Set())
@@ -195,8 +212,29 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
     setBusy(null)
   }
 
+  const unsubscribe = async (how: Unsubscribe) => {
+    if (how.via === 'web') {
+      openOutside(how.to)
+      return
+    }
+    if (unsubscribing) return
+    setUnsubscribing(true)
+    setUnsubscribeProblem(null)
+    try {
+      await api.unsubscribe(thread, how)
+      onUnsubscribed(how)
+    } catch (error) {
+      setUnsubscribeProblem(`Not unsubscribed: ${errorText(error)}`)
+      setUnsubscribing(false)
+    }
+  }
+
+  const how = thread.inSpam ? undefined : thread.unsubscribe
   const tools: Tool[] = [
     ...toolsFor(thread, onAct),
+    ...(how
+      ? [{ label: unsubscribing ? 'Unsubscribing…' : 'Unsubscribe', title: WAYS[how.via](how.to), onSelect: () => void unsubscribe(how) }]
+      : []),
     ...(summary.status === 'idle' ? [{ label: 'Summarize', onSelect: () => void runSummary() }] : []),
   ]
 
@@ -205,6 +243,7 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
       <Header {...header} tools={tools} />
       <article className="thread">
         <h1>{thread.subject}</h1>
+        {unsubscribeProblem && <p className="problem">{unsubscribeProblem}</p>}
         {summary.status === 'loading' && <p className="summary">Summarizing…</p>}
         {summary.status === 'done' && <SummaryLines text={summary.text} />}
 

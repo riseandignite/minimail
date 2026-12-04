@@ -11,6 +11,7 @@ import {
   type Thread,
   type ThreadAction,
   type ThreadList,
+  type Unsubscribe,
   type View,
 } from '../shared/types'
 import { claudeStatus, confirmJunk, draft, SUMMARY_SYSTEM, summarize, tagThreads, type TagInput } from './claude'
@@ -317,6 +318,7 @@ const tagInBackground = (threads: readonly Thread[]): void => {
 
 const VIEWS: readonly View[] = ['inbox', 'spam', 'sent']
 const ACTIONS: readonly ThreadAction[] = ['archive', 'spam', 'inbox', 'read', 'unread']
+const UNSUBSCRIBE_VIA: readonly Unsubscribe['via'][] = ['post', 'mail', 'web']
 
 const lastAt = (thread: Thread): number => thread.messages[thread.messages.length - 1]?.at ?? 0
 
@@ -523,6 +525,16 @@ const listen = (hostname: string, port: number) => Bun.serve({
           outgoingFiles(fields),
         )
         return json(forPage(thread))
+      }),
+    },
+
+    '/api/unsubscribe': {
+      POST: api(async (request) => {
+        const fields = await body(atMost(request, 16 * 1024))
+        const via = UNSUBSCRIBE_VIA.find((candidate) => candidate === fields.via)
+        if (!via) throw new Refusal('Unknown way to unsubscribe.', 400)
+        const done = await mailbox.unsubscribe(knownAccount(text(fields, 'account')), threadId(fields), { via, to: text(fields, 'to') })
+        return json(done)
       }),
     },
 

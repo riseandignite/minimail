@@ -38,6 +38,11 @@ export interface Attachment {
   readonly size: number
 }
 
+export interface Unsubscribe {
+  readonly via: 'post' | 'mail' | 'web'
+  readonly to: string
+}
+
 export interface Thread {
   readonly id: string
   readonly account: string
@@ -49,6 +54,7 @@ export interface Thread {
   readonly inInbox: boolean
   readonly inSpam: boolean
   readonly tag?: string
+  readonly unsubscribe?: Unsubscribe
   readonly originalPass?: string
   readonly logoPass?: string
   readonly messages: readonly Message[]

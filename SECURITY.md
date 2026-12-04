@@ -43,6 +43,17 @@ issue.
   see. bcc recipients are not shown to anyone else.
 - if the reply target changes after you looked, sending pauses with the draft
   intact.
+- "unsubscribe" appears only on mail gmail confirmed came from its sender, and
+  uses the sender's `List-Unsubscribe` header (`server/unsubscribe.ts`). with
+  one-click (rfc 8058) the server posts the fixed text
+  `List-Unsubscribe=One-Click` to the sender's https address: no cookies, no
+  redirects followed, never to an ip address or a local name. otherwise it
+  emails the list address from your account, taking only the subject and body
+  from the header. failing both, it opens the sender's page in your browser:
+  the header's, or else the last link in the message whose words say
+  unsubscribe, the same as clicking it yourself.
+  the button says where it goes; if that changes before you click, nothing is
+  sent.
 
 ## claude
 

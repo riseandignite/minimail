@@ -1,9 +1,9 @@
-import type { Attachment, Message, Thread, ThreadAction, ThreadList, View } from '../shared/types'
+import type { Attachment, Message, Thread, ThreadAction, ThreadList, Unsubscribe, View } from '../shared/types'
 import { accountRow, aiRow, db } from './db'
 import { MailLimit, LIMITED_BODY } from './mailLimits'
 import { logoDomain } from './logos'
 import { gmail, GmailError, gmailUpload } from './google'
-import { checkReplyTarget } from './mailbox'
+import { checkReplyTarget, checkUnsubscribe } from './mailbox'
 import { isPlainQuery, matchesQuery, words } from './search'
 import type { AttachmentFile, Mailbox, NewMail } from './mailbox'
 import {
@@ -21,6 +21,7 @@ import {
   stripQuoted,
   type Outgoing,
 } from './text'
+import { parseUnsubscribe, postOneClick, shownUnsubscribe, unsubscribeLink, type StoredUnsubscribe } from './unsubscribe'
 
 const PAGE = 40
 
@@ -53,6 +54,7 @@ interface StoredMessage extends Message {
   readonly rfcId: string
   readonly references: string
   readonly labels: readonly string[]
+  readonly unsubscribe?: StoredUnsubscribe | null
 }
 
 interface StoredThread {
@@ -279,8 +281,15 @@ const filePart = (root: GmailPart, partId: string): GmailPart | undefined => {
 const limitedThread = (id: string): StoredThread => ({
   id, subject: 'Conversation exceeds the safe preview limit',
   messages: [{ id, from: '(unknown sender)', fromEmail: '', mine: false, at: 0, body: LIMITED_BODY,
-    partial: true, attachments: [], labels: [], replyTo: '', to: '', rfcId: '', references: '' }],
+    partial: true, attachments: [], labels: [], replyTo: '', to: '', rfcId: '', references: '', unsubscribe: null }],
 })
+
+const listUnsubscribe = (payload: GmailPart): StoredUnsubscribe | null => {
+  const targets = headers(payload, 'List-Unsubscribe')
+  const oneClick = headers(payload, 'List-Unsubscribe-Post')
+  if (targets.length !== 1 || oneClick.length > 1) return null
+  return parseUnsubscribe(targets[0] as string, oneClick[0] ?? '')
+}
 
 const toStored = (raw: GmailThread): StoredThread => {
   if ((raw.messages?.length ?? 0) > 256) return limitedThread(raw.id)
@@ -306,6 +315,7 @@ const toStored = (raw: GmailThread): StoredThread => {
       rfcId: header(payload, 'Message-ID'),
       references: header(payload, 'References'),
       labels,
+      unsubscribe: mine ? null : listUnsubscribe(payload),
     }
   })
   const subject = displayText(decodeHeader(header(delivered[0]?.payload, 'Subject'))) || 'No subject'
@@ -319,6 +329,12 @@ const replyTarget = (stored: StoredThread): StoredMessage | undefined => {
 
 const replyRecipients = (target: StoredMessage): string[] =>
   parseAddresses(target.mine ? target.to : target.replyTo).map((address) => address.email)
+
+const unsubscribeTarget = (stored: StoredThread): StoredUnsubscribe | null => {
+  const latest = stored.messages.findLast((message) => !message.mine)
+  if (latest?.authentication !== 'pass') return null
+  return latest.unsubscribe ?? unsubscribeLink(latest.body)
+}
 
 const withLogo = (address: string, authentication: Message['authentication']): { logo?: string } => {
   const logo = logoDomain(address, authentication)
@@ -335,6 +351,7 @@ const toThread = (account: string, stored: StoredThread): Thread => {
         .join(', ') || '(unreadable address)'
     : ''
   const tag = aiRow(account, stored.id)?.tag ?? undefined
+  const unsubscribe = unsubscribeTarget(stored)
   return {
     id: stored.id,
     account,
@@ -345,6 +362,7 @@ const toThread = (account: string, stored: StoredThread): Thread => {
     inInbox: has('INBOX'),
     inSpam: has('SPAM') && !has('INBOX'),
     ...(tag ? { tag } : {}),
+    ...(unsubscribe ? { unsubscribe: shownUnsubscribe(unsubscribe) } : {}),
     messages: stored.messages.map(({ id, from, fromEmail, authentication, partial, html, labels, mine, at, body, attachments }) => ({
       id,
       from: mine ? 'You' : from,
@@ -372,12 +390,32 @@ const cached = (account: string, id: string): { historyId: string; thread: Store
   return row ? { historyId: row.history_id, thread: JSON.parse(row.json) as StoredThread } : null
 }
 
+const savedBeforeListHeaders = (thread: StoredThread): boolean =>
+  thread.messages.some((message) => !message.mine && message.unsubscribe === undefined)
+
+const rereading = new Set<string>()
+const rereadQueues = new Map<string, Promise<void>>()
+
+const rereadLater = (account: string, id: string, historyId: string): void => {
+  const key = JSON.stringify([account, id, historyId])
+  if (rereading.has(key)) return
+  rereading.add(key)
+  const queue = (rereadQueues.get(account) ?? Promise.resolve())
+    .then(() => fetchThread(account, id, historyId))
+    .then(() => undefined, () => undefined)
+    .finally(() => rereading.delete(key))
+  rereadQueues.set(account, queue)
+}
+
 const loading = new Map<string, Promise<StoredThread>>()
 
 const load = async (account: string, id: string, historyId?: string): Promise<StoredThread> => {
   if (historyId === undefined) return fetchThread(account, id)
   const hit = cached(account, id)
-  if (hit?.historyId === historyId) return hit.thread
+  if (hit?.historyId === historyId) {
+    if (savedBeforeListHeaders(hit.thread)) rereadLater(account, id, historyId)
+    return hit.thread
+  }
   const key = JSON.stringify([account, id, historyId])
   const running = loading.get(key)
   if (running) return running
@@ -601,6 +639,19 @@ export const gmailbox: Mailbox = {
       files,
     }, id)
     return toThread(account, await load(account, id))
+  },
+
+  async unsubscribe(account, id, expected): Promise<Unsubscribe> {
+    const stored = await current(account, id)
+    const target = stored ? unsubscribeTarget(stored) : null
+    if (!target) throw new Error('This sender gives no unsubscribe Minimail can use.')
+    const shown = shownUnsubscribe(target)
+    checkUnsubscribe(shown, expected)
+    if (target.via === 'post') await postOneClick(target.url)
+    else if (target.via === 'mail') {
+      await deliver(account, { from: fromHeader(account), to: target.to, subject: target.subject, body: target.body })
+    } else throw new Error(`Unsubscribe on ${new URL(target.url).hostname} in your browser.`)
+    return shown
   },
 
   ownerName(account) {

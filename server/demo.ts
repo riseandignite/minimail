@@ -1,7 +1,7 @@
 import type { Account, Attachment, Thread, ThreadAction, View } from '../shared/types'
 import { DEMO, aiRow, saveTag } from './db'
 import { ACCOUNTS, THREADS, type Thread as DemoThread } from './demoData'
-import { checkReplyTarget } from './mailbox'
+import { checkReplyTarget, checkUnsubscribe } from './mailbox'
 import { matchesQuery } from './search'
 import type { FileToSend, Mailbox } from './mailbox'
 
@@ -78,6 +78,7 @@ const fromDemo = (thread: DemoThread): Thread => {
     unread: thread.unread,
     inInbox: !IN_SPAM.has(thread.id) && (thread.place === 'inbox' || thread.place === 'screened'),
     inSpam: IN_SPAM.has(thread.id),
+    ...(thread.unsubscribe ? { unsubscribe: thread.unsubscribe } : {}),
     messages,
   }
 }
@@ -194,6 +195,14 @@ export const demoMailbox: Mailbox = {
     const updated = await demoMailbox.thread(account, id)
     if (!updated) throw new Error('Thread not found.')
     return updated
+  },
+
+  async unsubscribe(account, id, expected) {
+    const found = await demoMailbox.thread(account, id)
+    if (!found?.unsubscribe) throw new Error('This sender gives no unsubscribe Minimail can use.')
+    checkUnsubscribe(found.unsubscribe, expected)
+    if (found.unsubscribe.via === 'web') throw new Error('Unsubscribe in your browser.')
+    return found.unsubscribe
   },
 
   ownerName: () => 'John',

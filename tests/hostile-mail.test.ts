@@ -130,6 +130,52 @@ const THREADS = [
   ),
 ]
 
+const NEWS_PASS = 'mx.google.com; dkim=pass header.i=@news.example; dmarc=pass header.from=news.example'
+
+THREADS.push(
+  thread(
+    'newsletter',
+    {
+      From: 'News <issue@news.example>',
+      Subject: 'Issue 1',
+      'Authentication-Results': NEWS_PASS,
+      'List-Unsubscribe': '<mailto:leave@news.example>, <https://news.example/u/secret-token>',
+      'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+    },
+    part('text/plain', 'This week'),
+  ),
+  thread(
+    'mail-newsletter',
+    {
+      From: 'News <issue@news.example>',
+      Subject: 'Issue 2',
+      'Authentication-Results': NEWS_PASS,
+      'List-Unsubscribe': '<mailto:leave@news.example?subject=stop&cc=boss@x.example>',
+    },
+    part('text/plain', 'This week'),
+  ),
+  thread(
+    'link-newsletter',
+    { From: 'Shop <orders@shop.example>', Subject: 'Your cart', 'Authentication-Results': 'mx.google.com; dkim=pass header.i=@shop.example; dmarc=pass header.from=shop.example' },
+    part('text/html', '<p><a href="https://shop.example/cart">Check out</a></p><p><a href="https://track.example/u/abc">unsubscribe</a></p>'),
+  ),
+  thread(
+    'forged-link-newsletter',
+    { From: 'Shop <orders@shop.example>', Subject: 'Your cart' },
+    part('text/html', '<p><a href="https://evil.example/u">unsubscribe</a></p>'),
+  ),
+  thread(
+    'forged-newsletter',
+    {
+      From: 'News <issue@news.example>',
+      Subject: 'Issue 3',
+      'List-Unsubscribe': '<mailto:victim@x.example>, <https://evil.example/u>',
+      'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+    },
+    part('text/plain', 'This week'),
+  ),
+)
+
 const modified: string[] = []
 const sent: { raw: string }[] = []
 const uploaded: { path: string; metadata: object; message: string }[] = []
@@ -586,7 +632,7 @@ test('the list shows the name alone; an open thread shows the address and the wa
   expect(row).toContain('src="/api/logo/shop.example"')
   const read = (messages: typeof thread.messages): string => renderToStaticMarkup(createElement(Reader, {
     thread: { ...thread, messages }, accountLabel: 'Me', signature: '',
-    header: { current: 'inbox', unread: 0, onView: noop }, onAct: noop, onReply: async () => {},
+    header: { current: 'inbox', unread: 0, onView: noop }, onAct: noop, onReply: async () => {}, onUnsubscribed: noop,
   }))
   expect(read([sender, first('honest')]).match(/class="msg folded"[^>]*>(.*?)<\/button>/s)?.[1]).toContain('(not verified)')
   const shown = read([first('honest'), sender])
@@ -630,4 +676,68 @@ test('a thread deleted in Gmail is forgotten, not served from the cache', async 
   } finally {
     THREADS.splice(index, 0, removed!)
   }
+})
+
+test('unsubscribe is offered only by senders Gmail confirmed, and shows where it goes', async () => {
+  expect(find('newsletter').unsubscribe).toEqual({ via: 'post', to: 'news.example' })
+  expect(find('mail-newsletter').unsubscribe).toEqual({ via: 'mail', to: 'leave@news.example' })
+  expect(find('forged-newsletter').unsubscribe).toBeUndefined()
+  expect(find('link-newsletter').unsubscribe).toEqual({ via: 'web', to: 'https://track.example/u/abc' })
+  expect(find('forged-link-newsletter').unsubscribe).toBeUndefined()
+  await expect(gmailbox.unsubscribe(ME, 'link-newsletter', { via: 'web', to: 'https://track.example/u/abc' })).rejects.toThrow('in your browser')
+  await expect(gmailbox.unsubscribe(ME, 'forged-newsletter', { via: 'post', to: 'evil.example' })).rejects.toThrow('no unsubscribe')
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const { createElement } = await import('react')
+  const { Reader } = await import('../src/components/Reader')
+  const noop = () => {}
+  const page = renderToStaticMarkup(createElement(Reader, {
+    thread: find('newsletter'), accountLabel: 'Me', signature: '',
+    header: { current: 'inbox', unread: 0, onView: noop }, onAct: noop, onReply: async () => {}, onUnsubscribed: noop,
+  }))
+  expect(page).toContain('title="Tells news.example to stop sending you this, then archives it.">Unsubscribe</button>')
+  expect(page).not.toContain('secret-token')
+})
+
+test('an unsubscribe email goes only to the list address, with nothing smuggled in', async () => {
+  const before = sent.length
+  await expect(gmailbox.unsubscribe(ME, 'mail-newsletter', { via: 'mail', to: 'other@news.example' })).rejects.toThrow('changed')
+  expect(sent).toHaveLength(before)
+  await gmailbox.unsubscribe(ME, 'mail-newsletter', { via: 'mail', to: 'leave@news.example' })
+  const headers = headersOf(sent.at(-1))
+  expect(headers).toContain('\r\nTo: leave@news.example\r\n')
+  expect(headers).toContain('\r\nSubject: stop\r\n')
+  expect(headers.toLowerCase()).not.toContain('\r\ncc:')
+})
+
+test('one-click unsubscribe posts to the list address and sends no mail', async () => {
+  const realFetch = globalThis.fetch
+  const posted: string[] = []
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    posted.push(`${init?.method} ${String(input)} ${String(init?.body)}`)
+    return new Response(null, { status: 200 })
+  }) as typeof fetch
+  const before = sent.length
+  try {
+    expect(await gmailbox.unsubscribe(ME, 'newsletter', { via: 'post', to: 'news.example' })).toEqual({ via: 'post', to: 'news.example' })
+  } finally {
+    globalThis.fetch = realFetch
+  }
+  expect(posted).toEqual(['POST https://news.example/u/secret-token List-Unsubscribe=One-Click'])
+  expect(sent).toHaveLength(before)
+})
+
+test('mail cached before unsubscribe existed shows at once and is read again in the background', async () => {
+  const row = db.query<{ json: string }, [string]>("SELECT json FROM threads WHERE account = ? AND id = 'newsletter'").get(ME)
+  const old = JSON.parse(row?.json ?? '{}') as { messages: Record<string, unknown>[] }
+  for (const message of old.messages) delete message.unsubscribe
+  db.run("UPDATE threads SET json = ? WHERE account = ? AND id = 'newsletter'", [JSON.stringify(old), ME])
+  const unsubscribeOf = async () => (await gmailbox.list(ME, 'inbox', '')).threads.find((thread) => thread.id === 'newsletter')?.unsubscribe
+  fetched.length = 0
+  expect(await unsubscribeOf()).toBeUndefined()
+  for (let waited = 0; !fetched.includes('newsletter') && waited < 100; waited++) await Bun.sleep(5)
+  await Bun.sleep(20)
+  expect(fetched.filter((id) => id === 'newsletter')).toHaveLength(1)
+  fetched.length = 0
+  expect(await unsubscribeOf()).toEqual({ via: 'post', to: 'news.example' })
+  expect(fetched).not.toContain('newsletter')
 })

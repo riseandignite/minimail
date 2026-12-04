@@ -1,5 +1,5 @@
 import { displayedReplyTarget, type ReplyTarget } from '../shared/types'
-import type { Thread, ThreadAction, ThreadList, View } from '../shared/types'
+import type { Thread, ThreadAction, ThreadList, Unsubscribe, View } from '../shared/types'
 
 export interface NewMail {
   readonly to: string
@@ -32,6 +32,12 @@ export const checkReplyTarget = (thread: Thread, expected: ReplyTarget): void =>
   if (current.messageId !== expected.messageId || current.recipients !== expected.recipients) throw new ReplyChanged(thread)
 }
 
+export const checkUnsubscribe = (shown: Unsubscribe, expected: Unsubscribe): void => {
+  if (shown.via !== expected.via || shown.to !== expected.to) {
+    throw new Error('How this sender takes unsubscribes changed. Open the message again and check.')
+  }
+}
+
 export interface Mailbox {
   list(account: string, view: View, query: string): Promise<ThreadList>
   thread(account: string, id: string): Promise<Thread | null>
@@ -41,5 +47,6 @@ export interface Mailbox {
   fileJunk(account: string, id: string, messageId: string, allowed: () => boolean): Promise<void>
   send(account: string, mail: NewMail): Promise<void>
   reply(account: string, id: string, body: string, expected: ReplyTarget, files?: readonly FileToSend[]): Promise<Thread>
+  unsubscribe(account: string, id: string, expected: Unsubscribe): Promise<Unsubscribe>
   ownerName(account: string): string | null
 }

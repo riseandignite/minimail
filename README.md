@@ -14,6 +14,7 @@ you actually want.
 - summaries, reply drafts and tags from claude, with no api key.
 - claude code, codex and other agents can search, read and send your mail.
 - mail opens as plain text, and senders can't see that you opened it.
+- unsubscribe from a newsletter in one click.
 - runs on your mac. no minimail server, account or analytics.
 
 ## try it
