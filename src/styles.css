@@ -763,6 +763,13 @@ img.avatar {
   width: 70px;
 }
 
+/* A switch with its description tucked under it, closer to it than to the next setting. */
+.setting {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
 .switch {
   display: flex;
   gap: 14px;

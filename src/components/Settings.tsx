@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { Account, AccountRemoval, AppState } from '../../shared/types'
 import { api, errorText, type SettingsChange } from '../api'
 import { GmailGuide } from './GmailGuide'
@@ -135,19 +135,25 @@ const GoogleSetup = ({ onApp }: { readonly onApp: Props['onApp'] }) => {
   )
 }
 
+/** A setting: its name and state on one line, and what it does right under it, in the same gray. */
 const Switch = ({
   label,
   on,
   onChange,
+  children,
 }: {
   readonly label: string
   readonly on: boolean
   readonly onChange: (on: boolean) => void
+  readonly children?: ReactNode
 }) => (
-  <button type="button" className="switch" role="switch" aria-checked={on} onClick={() => onChange(!on)}>
-    <span>{label}</span>
-    <span className={on ? 'strong' : 'faint'}>{on ? 'On' : 'Off'}</span>
-  </button>
+  <div className="setting">
+    <button type="button" className="switch" role="switch" aria-checked={on} onClick={() => onChange(!on)}>
+      <span>{label}</span>
+      <span className={on ? 'strong' : 'faint'}>{on ? 'On' : 'Off'}</span>
+    </button>
+    {children}
+  </div>
 )
 
 export const Settings = ({ app, header, onApp }: Props) => {
@@ -186,18 +192,22 @@ export const Settings = ({ app, header, onApp }: Props) => {
               The Claude CLI was not found. Install Claude Code, sign in with “claude”, then reload this page.
             </p>
           )}
-          <p>Turning on tagging sends the sender, subject and up to 1,200 characters of incoming mail
-            from all connected accounts to Anthropic automatically.</p>
-          <Switch label="Tag new mail" on={settings.tagMail} onChange={(tagMail) => void change({ tagMail })} />
+          <Switch label="Tag new mail" on={settings.tagMail} onChange={(tagMail) => void change({ tagMail })}>
+            <p className="faint">
+              Sends the sender, subject and up to 1,200 characters of incoming mail from all connected
+              accounts to Anthropic automatically.
+            </p>
+          </Switch>
           <Switch
             label="Move junk to Spam"
             on={settings.autoSpam}
             onChange={(autoSpam) => void change({ autoSpam })}
-          />
-          <p className="faint">
-            Junk means unread mail Claude judges you never asked for: cold outreach, scams, bulk mail from
-            strangers. Only the classified unread message moves to Gmail’s own Spam, where “Not spam” brings it back.
-          </p>
+          >
+            <p className="faint">
+              Junk means unread mail Claude judges you never asked for: cold outreach, scams, bulk mail from
+              strangers. Only the classified unread message moves to Gmail’s own Spam, where “Not spam” brings it back.
+            </p>
+          </Switch>
           {settings.aiError && (
             <p className="problem">
               Last call to Claude failed: {settings.aiError}
@@ -276,28 +286,30 @@ export const Settings = ({ app, header, onApp }: Props) => {
               label="Open in your browser"
               on={settings.openIn === 'browser'}
               onChange={(browser) => void change({ openIn: browser ? 'browser' : 'window' })}
-            />
-            <p className="faint">
-              {settings.openIn === 'browser'
-                ? 'Minimail opens as a tab in your default browser. The app keeps running in the Dock: click its icon for a new tab, and quit it to stop Minimail.'
-                : 'Minimail opens in its own window. To open it once in your browser, choose View › Open in Browser.'}
-            </p>
-            <p className="faint">
-              In a browser, extensions allowed on every site can read your mail, and the browser keeps some
-              shortcuts, like ⌘W and ⌘L, for itself.
-            </p>
+            >
+              <p className="faint">
+                {settings.openIn === 'browser'
+                  ? 'Minimail opens as a tab in your default browser. The app keeps running in the Dock: click its icon for a new tab, and quit it to stop Minimail.'
+                  : 'Minimail opens in its own window. To open it once in your browser, choose View › Open in Browser.'}
+              </p>
+              <p className="faint">
+                In a browser, extensions allowed on every site can read your mail, and the browser keeps some
+                shortcuts, like ⌘W and ⌘L, for itself.
+              </p>
+            </Switch>
             {settings.startAtLogin !== undefined && (
               <>
                 <Switch
                   label="Start when you log in"
                   on={settings.startAtLogin}
                   onChange={(startAtLogin) => void change({ startAtLogin })}
-                />
-                <p className="faint">
-                  Minimail starts quietly, with no window or tab, so {settings.openIn === 'browser'
-                    ? 'a bookmark or pinned tab of this page works'
-                    : 'your mail is ready'} as soon as you log in. Its Dock icon opens it.
-                </p>
+                >
+                  <p className="faint">
+                    Minimail starts quietly, with no window or tab, so {settings.openIn === 'browser'
+                      ? 'a bookmark or pinned tab of this page works'
+                      : 'your mail is ready'} as soon as you log in. Its Dock icon opens it.
+                  </p>
+                </Switch>
               </>
             )}
           </section>
