@@ -21,6 +21,34 @@ interface Props {
 
 type Summary = { status: 'idle' } | { status: 'loading' } | { status: 'done'; text: string }
 
+// "What: Rent goes up on March 1" -> label "What", text "Rent goes up on March 1".
+// The label is short and comes first; a colon later in a sentence is not one.
+const LABELLED = /^([^:]{1,48}):\s+(.+)$/
+
+/** The summary comes back as "Label: text" lines; each gets its own row. */
+const SummaryLines = ({ text }: { readonly text: string }) => (
+  <div className="summary">
+    {text
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line !== '')
+      .map((line, index) => {
+        const match = LABELLED.exec(line)
+        return (
+          <p key={index}>
+            {match ? (
+              <>
+                <span className="summary-label">{match[1]}</span> {match[2]}
+              </>
+            ) : (
+              line
+            )}
+          </p>
+        )
+      })}
+  </div>
+)
+
 const toolsFor = (thread: Thread, onAct: Props['onAct']): Tool[] => {
   if (thread.inSpam) return [{ label: 'Not spam', onSelect: () => onAct('inbox') }]
   if (!thread.inInbox) return [{ label: 'Move to inbox', onSelect: () => onAct('inbox') }]
@@ -192,7 +220,7 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
       <article className="thread">
         <h1>{thread.subject}</h1>
         {summary.status === 'loading' && <p className="summary">Summarizing…</p>}
-        {summary.status === 'done' && <p className="summary">{summary.text}</p>}
+        {summary.status === 'done' && <SummaryLines text={summary.text} />}
 
         {thread.messages.map((message) =>
           isOpen(message.id) ? (

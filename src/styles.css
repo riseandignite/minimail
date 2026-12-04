@@ -437,6 +437,15 @@ img.avatar {
   color: var(--soft);
 }
 
+.summary p + p {
+  margin-top: 4px;
+}
+
+.summary-label {
+  font-weight: 600;
+  color: var(--ink);
+}
+
 .msg {
   display: block;
   width: 100%;

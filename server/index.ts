@@ -15,7 +15,7 @@ import {
   type ThreadList,
   type View,
 } from '../shared/types'
-import { claudeStatus, confirmJunk, draft, summarize, tagThreads, type TagInput } from './claude'
+import { claudeStatus, confirmJunk, draft, SUMMARY_SYSTEM, summarize, tagThreads, type TagInput } from './claude'
 import {
   DEMO,
   accountRows,
@@ -294,7 +294,9 @@ const transcript = (thread: Thread): string =>
     `Subject: ${thread.subject}`,
     ...thread.messages.map(
       (message) =>
-        `From: ${sender(message)}\nDate: ${new Date(message.at).toISOString()}\n\n${modelText(message.body)}`,
+        // "Sent by: you" sits on its own line, not in the From name, so a
+        // stranger cannot claim it by choosing a display name.
+        `From: ${sender(message).replace(/[\r\n]+/g, ' ')}${message.mine ? '\nSent by: you' : ''}\nDate: ${new Date(message.at).toISOString()}\n\n${modelText(message.body)}`,
     ),
   ].join('\n\n---\n\n')
 
@@ -579,8 +581,11 @@ export const server = Bun.serve({
         const id = threadId(fields)
         const thread = await mailbox.thread(account, id)
         if (!thread) throw new Refusal('Thread not found.', 404)
-        const input = transcript(thread)
-        const stamp = new Bun.CryptoHasher('sha256').update(input).digest('hex') + ':'
+        // The tag goes in as a hint for which shape to use (newsletter or not).
+        // Tagging can be off, so the prompt also works without it.
+        const input = (thread.tag ? `<tag>${thread.tag}</tag>\n\n` : '') + transcript(thread)
+        // The prompt is part of the stamp, so changing it retires old summaries.
+        const stamp = new Bun.CryptoHasher('sha256').update(SUMMARY_SYSTEM).update(input).digest('hex') + ':'
         const saved = aiRow(account, id)?.summary
         if (saved?.startsWith(stamp)) return json({ text: saved.slice(stamp.length) })
         const summary = await summarize(input)
