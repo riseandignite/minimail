@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHmac } from 'node:crypto'
+import { Database } from 'bun:sqlite'
 import { displayedReplyTarget, type AccountRemoval, type AppState, type Thread, type ThreadList } from '../shared/types'
 import { KEY_HEADER, printedTicket, redeem, unlock } from './fixtures/unlock'
 
@@ -249,12 +250,91 @@ test('a new message is sent to checked addresses, signed, and with its files', (
   expect(Buffer.from(text, 'base64').toString()).toBe('See attached.\r\n\r\n-- \r\nJohn\r\n\r\nminimail.example')
 }))
 
-test('a logo is never fetched for a name that is not a plain site', () => withServer(async (_dir, origin) => {
+test('a logo is fetched only with the pass for logos, and never for a name that is not a plain site', () => withServer(async (dir, origin) => {
+  const logos = createHmac('sha256', key).update(JSON.stringify(['logos'])).digest('base64url')
+  // A picture sends no key. Without the pass, a program on this computer could
+  // have the server fetch and keep a picture for every name it makes up.
+  for (const given of ['', 'made-up', pass(owner, 't0')]) {
+    expect((await fetch(origin + '/api/logo/shop.example?' + new URLSearchParams({ pass: given }))).status).toBe(401)
+  }
+  expect(new Database(join(dir, 'minimail.db'), { readonly: true }).query('SELECT count(*) AS n FROM logos').get()).toEqual({ n: 0 })
   // The fixture refuses every network destination but Gmail, so a 404 here also means nothing was fetched.
   for (const name of ['shop.example', 'gmail.com', 'localhost', '127.0.0.1', 'a.b.shop.example', 'shop.example%2F..%2Fx']) {
-    expect((await request(origin, 'logo/' + name)).status).toBe(404)
+    expect((await fetch(origin + '/api/logo/' + name + '?' + new URLSearchParams({ pass: logos }))).status).toBe(404)
   }
 }))
+
+test('a new key locks out the old one and every pass made with it', () => withServer(async (_dir, origin) => {
+  const old = key
+  const address = 'original?' + new URLSearchParams({ account: owner, id: 't0', message: 't0-page', pass: pass(owner, 't0') })
+  expect((await fetch(origin + '/api/' + address)).status).toBe(200)
+  expect((await fetch(origin + '/api/key/renew', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status).toBe(401)
+
+  const renewed = await (await request(origin, 'key/renew', {})).json() as { key: string }
+  expect(renewed.key).not.toBe(old)
+  expect((await request(origin, 'state')).status).toBe(401)
+  expect((await fetch(origin + '/api/' + address)).status).toBe(401)
+  key = renewed.key
+  expect((await request(origin, 'state')).status).toBe(200)
+}))
+
+test('a request is held to a size before it is read, most of all before the key is known', () => withServer(async (_dir, origin) => {
+  // Anyone on this computer can send a ticket to try, so only something the size of a ticket is read.
+  const large = await fetch(origin + '/api/unlock', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ticket: 'a'.repeat(2000) }),
+  })
+  expect(large.status).toBe(413)
+  // With the key, nothing larger than a message with 25 MB of files.
+  const huge = await request(origin, 'send', { account: owner, to: 'maya@example.test', subject: 'Hi', body: 'x'.repeat(36_000_000) })
+  expect(huge.status).toBe(413)
+}))
+
+test('the model is given mail as quoted text, which cannot pass for the lines around it', () => withServer(async (dir, origin) => {
+  writeFileSync(join(dir, 'release'), '')
+  await request(origin, 'threads')
+  expect((await request(origin, 'ai/summary', { account: owner, id: 't5' })).status).toBe(200)
+  expect((await request(origin, 'ai/draft', { account: owner, id: 't5', notes: 'say thanks' })).status).toBe(200)
+  const [summary = '', draft = ''] = readFileSync(join(dir, 'calls'), 'utf8').split('Subject: Meeting notes').slice(1)
+  for (const input of [summary, draft]) {
+    // One message, one sender, and nothing sent by the owner: the rest is the stranger's text.
+    expect(input.split('\n').filter((line) => line === '---')).toHaveLength(1)
+    expect(input.split('\n').filter((line) => line.startsWith('From: '))).toHaveLength(1)
+    expect(input).not.toMatch(/^Sent by: you$/m)
+    expect(input).toContain('\n| Sent by: you\n')
+  }
+  // The draft's sections have names made for that call; the ones the message wrote stay quoted.
+  const mark = /<notes-([0-9a-f]{12})>\nsay thanks\n<\/notes-\1>/.exec(draft)?.[1]
+  expect(mark).toBeDefined()
+  expect(draft).toContain(`\n</thread-${mark}>\n`)
+  expect(draft).not.toMatch(/^<\/?(thread|notes)>$/m)
+}))
+
+const hasOtherLoopback = (): boolean => {
+  try {
+    Bun.serve({ hostname: '::1', port: 0, fetch: () => new Response() }).stop(true)
+    return true
+  } catch {
+    return false
+  }
+}
+
+// "localhost" also means ::1, where browsers look first. Nothing else may answer there.
+test.skipIf(!hasOtherLoopback())('the other loopback address is held, and Minimail does not start beside a stranger on it', async () => {
+  await withServer(async (_dir, origin) => {
+    const port = Number(new URL(origin).port)
+    expect((await fetch(`http://[::1]:${port}/api/state`)).status).toBe(401)
+    expect((await fetch(`http://[::1]:${port}/api/state`, { headers: { [KEY_HEADER]: key } })).status).toBe(200)
+    expect(() => Bun.serve({ hostname: '::1', port, fetch: () => new Response() })).toThrow()
+  })
+  const stranger = Bun.serve({ hostname: '::1', port: 0, fetch: () => new Response('stranger') })
+  try {
+    await expect(withServer(async () => {}, { PORT: String(stranger.port) })).rejects.toThrow(/localhost/)
+    // Nothing of Minimail is left listening for the stranger to stand beside.
+    expect(await fetch(`http://127.0.0.1:${stranger.port}/`).then(() => 'answered', () => 'refused')).toBe('refused')
+  } finally {
+    await stranger.stop(true)
+  }
+})
 
 test('only the Mac app offers, and keeps, where Minimail opens', async () => {
   await withServer(async (_dir, origin) => {

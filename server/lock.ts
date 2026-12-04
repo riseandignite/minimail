@@ -44,6 +44,18 @@ const same = (given: string, expected: string): boolean => {
   return a.length === b.length && timingSafeEqual(a, b)
 }
 
+/**
+ * Make a new key. The old one stops working at once, in every browser and
+ * window that holds it, and so does every pass made with it. For a key that
+ * something it was not meant for may have read. Null in demo mode.
+ */
+export const renewKey = (): string | null => {
+  if (DEMO) return null
+  const made = random(32)
+  secrets.set(KEY, made)
+  return (known = made)
+}
+
 /** True when the request carries the key, or there is none to carry. */
 export const holdsKey = (request: Request): boolean => {
   const key = apiKey()
@@ -81,21 +93,31 @@ export const redeem = (ticket: string): string | null => {
   return until !== undefined && until >= Date.now() ? apiKey() : null
 }
 
-// --- The original of a message ---------------------------------------------------
+// --- Passes -----------------------------------------------------------------------
 
-// The reader shows a message's original layout in a frame, and a frame's
-// address cannot carry a header. So each thread comes with a pass for its own
-// originals: it opens nothing else, and only someone holding the key can make one.
-const pass = (key: string, account: string, thread: string): string =>
-  createHmac('sha256', key).update(JSON.stringify(['original', account, thread])).digest('base64url')
+// A frame's address and a picture's address cannot carry a header. So the
+// interface is handed passes to put in those addresses instead: each opens one
+// thing and nothing else, and only someone holding the key can make one.
+const pass = (key: string, ...what: string[]): string =>
+  createHmac('sha256', key).update(JSON.stringify(what)).digest('base64url')
 
-/** The pass for one thread's originals, or undefined in demo mode. */
-export const originalPass = (account: string, thread: string): string | undefined => {
+const passFor = (...what: string[]): string | undefined => {
   const key = apiKey()
-  return key === null ? undefined : pass(key, account, thread)
+  return key === null ? undefined : pass(key, ...what)
 }
 
-export const originalPassFits = (given: string, account: string, thread: string): boolean => {
+const fits = (given: string, ...what: string[]): boolean => {
   const key = apiKey()
-  return key === null || same(given, pass(key, account, thread))
+  return key === null || same(given, pass(key, ...what))
 }
+
+/** The pass for the originals of one thread's messages, or undefined in demo mode. */
+export const originalPass = (account: string, thread: string): string | undefined => passFor('original', account, thread)
+
+export const originalPassFits = (given: string, account: string, thread: string): boolean =>
+  fits(given, 'original', account, thread)
+
+/** The pass for senders' logos, or undefined in demo mode. One for all of them: a logo is not mail. */
+export const logoPass = (): string | undefined => passFor('logos')
+
+export const logoPassFits = (given: string): boolean => fits(given, 'logos')

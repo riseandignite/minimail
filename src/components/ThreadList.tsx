@@ -1,3 +1,4 @@
+import { api } from '../api'
 import { Avatar } from './Sender'
 import { useEffect, useRef } from 'react'
 import { CONVERSATION, type Thread } from '../../shared/types'
@@ -35,7 +36,7 @@ export const ThreadList = ({ threads, cursor, accountLabels, onOpen, onToggleRea
               onClick={() => onOpen(thread)}
             >
               {/* The list shows the name alone; the address is beside it once the thread is open. */}
-              <Avatar name={thread.who} logo={sender?.logo} />
+              <Avatar name={thread.who} logo={api.logoUrl(thread, sender?.logo)} />
               <span className="who">
                 {thread.who}
                 {thread.messages.length > 1 && <span className="replies">{thread.messages.length}</span>}

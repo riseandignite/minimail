@@ -209,6 +209,9 @@ built for one person on their own computer.
   holds them to the same rules on their way to your browser, without the
   warning.
 - invisible characters are removed before you or claude read the text.
+- claude and agents get the text of a message quoted, every line behind a `|`,
+  so a message cannot write itself a second sender, a "sent by you" or notes
+  for a draft.
 - attachments only ever download, under a name that cannot reach another folder
   or hide its real ending. they never open inside minimail, where a web page
   attachment could act as minimail itself.
@@ -226,16 +229,27 @@ built for one person on their own computer.
   (`check` in `server/index.ts`). `MINIMAIL_HOST` with
   `MINIMAIL_ALLOW_NETWORK=1` opens it to a network; do that only on one that is
   yours alone.
+- it also takes `::1` on the same port, the other address `localhost` stands
+  for, so no other program can sit there and collect visits to
+  `http://localhost:8787`. if one already does, minimail will not start beside
+  it with real mail.
 - every request needs a key, made once per install and kept with the sign-in
   keys (`server/lock.ts`). the app hands it to each window or tab it opens; from
   a terminal, the server prints a link that works once. without it, other users
   of this computer and programs that cannot read your files get nothing from the
   port. a browser that shows "minimail is locked" was not opened that way yet.
   demo mail has no key.
+- settings › other browsers › lock other browsers makes a new key. the page you
+  press it on keeps working; every other browser and window is locked until you
+  open minimail in it again.
 
 **not covered yet**: a program running as you can read the key, the keychain
-items and the unencrypted database, so it can read your mail. the app is not
-signed or notarized: build it yourself. on a stolen, unlocked mac, remove
+items and the unencrypted database, so it can read your mail. a browser keeps
+the key for minimail's address, so while minimail is not running, another
+program that takes its port can read it from a bookmark or pinned tab you open:
+on a mac you share, keep minimail running ("start when you log in"), and lock
+other browsers if you think that happened. the app is not signed or notarized:
+build it yourself. on a stolen, unlocked mac, remove
 accounts in settings, or revoke at https://myaccount.google.com/permissions.
 
 `bun test` pushes hostile mail through the gmail layer

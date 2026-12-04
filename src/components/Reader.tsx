@@ -230,7 +230,7 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
           isOpen(message.id) ? (
             <section key={message.id} className="msg">
               <div className="msg-head">
-                <Avatar name={message.from} logo={message.logo} />
+                <Avatar name={message.from} logo={api.logoUrl(thread, message.logo)} />
                 <span className="name">{message.from}</span>
                 <span className="to">{senderLine(message, accountLabel)}</span>
                 {showsOriginal(message) && !pictures.has(message.id) && (
@@ -276,7 +276,7 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
               className="msg folded"
               onClick={() => setOpen(new Set([...open, message.id]))}
             >
-              <Avatar name={message.from} logo={message.logo} />
+              <Avatar name={message.from} logo={api.logoUrl(thread, message.logo)} />
               <span className="name">{message.from}</span>
               {unverified(message) && <span className="to">{NOT_VERIFIED}</span>}
               <span className="snippet">{snippet(message.body)}</span>

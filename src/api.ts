@@ -134,6 +134,24 @@ export const api = {
       ...(thread.originalPass ? { pass: thread.originalPass } : {}),
       ...(pictures ? { pictures: '1' } : {}),
     })}`,
+  /**
+   * Address of a sender's logo, or undefined for a sender without one. Like a
+   * frame's, a picture's address cannot carry the key, so it carries a pass.
+   */
+  logoUrl: (thread: Thread, site: string | undefined): string | undefined =>
+    site === undefined
+      ? undefined
+      : `/api/logo/${site}${thread.logoPass ? `?${new URLSearchParams({ pass: thread.logoPass })}` : ''}`,
+  /**
+   * Trade this page's key for a new one. Every other browser and window that
+   * held the old key is locked until Minimail is opened in it again.
+   */
+  renewKey: async (): Promise<void> => {
+    const fresh = (await send<{ key: string | null }>('/api/key/renew', {})).key
+    if (fresh === null) return
+    key = fresh
+    storeKey(key)
+  },
   /** Where to send the browser to connect a Gmail account. */
   signInUrl: () => call<{ url: string }>('/api/auth/google'),
   /**

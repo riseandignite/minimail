@@ -178,6 +178,40 @@ const AgentSetup = ({ agentKey }: { readonly agentKey: string }) => {
   )
 }
 
+/**
+ * Take the key back from every other browser and window (server/lock.ts). This
+ * page gets the new key, so it stays open. `inApp` says how the others get in again.
+ */
+const LockOthers = ({ inApp }: { readonly inApp: boolean }) => {
+  const [note, setNote] = useState<{ readonly problem: boolean; readonly text: string } | null>(null)
+  const lock = async () => {
+    setNote(null)
+    try {
+      await api.renewKey()
+      setNote({ problem: false, text: 'Locked. Only this page holds the key now.' })
+    } catch (error) {
+      setNote({ problem: true, text: `Not locked: ${errorText(error)}` })
+    }
+  }
+  return (
+    <section>
+      <h2>Other browsers</h2>
+      <p className="faint">
+        Every browser and window you opened Minimail in keeps a key to it, so it opens again without asking.
+        If one of them should not have it any more, lock them all: this page stays open, and the others ask
+        to be opened again {inApp ? 'from Minimail’s Dock icon' : 'with the link Minimail prints when it is next started'}.
+        Agents have a key of their own, above.
+      </p>
+      <p>
+        <button type="button" onClick={() => void lock()}>
+          Lock other browsers
+        </button>
+      </p>
+      {note && <p className={note.problem ? 'problem' : undefined} role="status">{note.text}</p>}
+    </section>
+  )
+}
+
 /** A setting: its name and state on one line, and what it does right under it, in the same gray. */
 const Switch = ({
   label,
@@ -344,6 +378,9 @@ export const Settings = ({ app, header, onApp }: Props) => {
             </>
           )}
         </section>
+
+        {/* Demo mail has no key to take back. */}
+        {!settings.demo && <LockOthers inApp={settings.openIn !== undefined} />}
 
         {settings.openIn && (
           <section>

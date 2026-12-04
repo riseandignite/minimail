@@ -76,6 +76,8 @@ export interface Thread {
   readonly tag?: string
   /** Lets the reader's frame ask for the original of this thread's messages (server/lock.ts). */
   readonly originalPass?: string
+  /** Lets a picture ask for the logo of a sender in this thread (server/lock.ts). */
+  readonly logoPass?: string
   readonly messages: readonly Message[]
 }
 

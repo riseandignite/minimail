@@ -37,10 +37,10 @@ import { gmailbox, PART_ID } from './gmail'
 import { logo } from './logos'
 import { agentKey, agentsEnabled, mcp, setAgentsEnabled } from './mcp'
 import { cancelSignIn, finishSignIn, forget, googleClient, revoke, signInStarted, signInUrl } from './google'
-import { holdsKey, openTicket, originalPass, originalPassFits, redeem } from './lock'
+import { holdsKey, logoPass, logoPassFits, openTicket, originalPass, originalPassFits, redeem, renewKey } from './lock'
 import { ReplyChanged, type FileToSend, type Mailbox } from './mailbox'
 import { CLIENT_SECRET, moveOldSecrets, secrets } from './secrets'
-import { cleanPlain, mediaType, recipients, savedName } from './text'
+import { cleanPlain, mediaType, quoted, recipients, savedName, withoutMeta } from './text'
 
 const PORT = Number(process.env.PORT ?? 8787)
 const HOST = process.env.MINIMAIL_HOST ?? '127.0.0.1'
@@ -171,12 +171,14 @@ const check = (request: Request, access: Access): void => {
 }
 
 /**
- * A thread as the interface gets it: with the pass its frame needs to show
- * the original of a message (see lock.ts).
+ * A thread as the interface gets it: with the passes its frame and its
+ * pictures need, to show the original of a message and a sender's logo (see
+ * lock.ts).
  */
 const forPage = (thread: Thread): Thread => {
-  const pass = thread.messages.some((message) => message.html) ? originalPass(thread.account, thread.id) : undefined
-  return pass ? { ...thread, originalPass: pass } : thread
+  const original = thread.messages.some((message) => message.html) ? originalPass(thread.account, thread.id) : undefined
+  const logos = thread.messages.some((message) => message.logo) ? logoPass() : undefined
+  return { ...thread, ...(original ? { originalPass: original } : {}), ...(logos ? { logoPass: logos } : {}) }
 }
 
 type Handler = (request: Request, url: URL) => Promise<Response> | Response
@@ -193,6 +195,23 @@ const api =
       return json({ error: message }, error instanceof Refusal ? error.status : 500)
     }
   }
+
+/**
+ * The most one request may carry: a message with all the files Gmail will
+ * send, in base64 (a third larger than the files), and the JSON around them.
+ */
+const MAX_BODY_BYTES = Math.ceil((MAX_SEND_BYTES * 4) / 3) + 1024 * 1024
+
+/**
+ * Refuse a body that says it is larger than `most`, or does not say. For the
+ * one body that is read before the key is checked, which anyone on this
+ * computer can send.
+ */
+const atMost = (request: Request, most: number): Request => {
+  const length = Number(request.headers.get('content-length') ?? Number.NaN)
+  if (!(length <= most)) throw new Refusal('That is too large.', 413)
+  return request
+}
 
 const body = async (request: Request): Promise<Record<string, unknown>> => {
   const parsed: unknown = await request.json()
@@ -326,7 +345,9 @@ const transcript = (thread: Thread): string =>
       (message) =>
         // "Sent by: you" sits on its own line, not in the From name, so a
         // stranger cannot claim it by choosing a display name.
-        `From: ${sender(message).replace(/[\r\n]+/g, ' ')}${message.mine ? '\nSent by: you' : ''}\nDate: ${new Date(message.at).toISOString()}\n\n${modelText(message.body)}`,
+        // The text itself is quoted (see `quoted`), so nothing written in it can
+        // pass for one of these lines, or for the start of another message.
+        `From: ${sender(message).replace(/[\r\n]+/g, ' ')}${message.mine ? '\nSent by: you' : ''}\nDate: ${new Date(message.at).toISOString()}\n\n${quoted(modelText(message.body))}`,
     ),
   ].join('\n\n---\n\n')
 
@@ -431,10 +452,11 @@ const state = async (): Promise<AppState> => {
   }
 }
 
-export const server = Bun.serve({
-  hostname: HOST,
-  port: PORT,
+const listen = (hostname: string, port: number) => Bun.serve({
+  hostname,
+  port,
   development: process.env.NODE_ENV !== 'production',
+  maxRequestBodySize: MAX_BODY_BYTES,
   routes: {
     '/': app,
 
@@ -443,11 +465,15 @@ export const server = Bun.serve({
     // The page trades the ticket from the link that opened it for the key (see lock.ts).
     '/api/unlock': {
       POST: api(async (request) => {
-        const key = redeem(text(await body(request), 'ticket'))
+        // A ticket is 32 characters. Nothing longer is read from someone who has no key yet.
+        const key = redeem(text(await body(atMost(request, 1024)), 'ticket'))
         if (key === null) throw new Refusal('This link was used already, or is too old.', 403)
         return json({ key })
       }, 'page'),
     },
+
+    // A new key, for the page that asks; every other browser and window is locked (see lock.ts).
+    '/api/key/renew': { POST: api(() => json({ key: renewKey() })) },
 
     // For Claude Code, Codex and other agents on this Mac. See mcp.ts.
     '/mcp': mcp({ mailbox, accounts, knownHost: (host) => ALLOWED_HOSTS.has(host) }),
@@ -520,7 +546,7 @@ export const server = Bun.serve({
           const html = await mailbox.original(account, id, message)
           if (html === null) return originalPage('<p>This message has no original layout to show.</p>', false, 404)
           // A page may carry its own rules in <meta> tags (refresh, encoding). Ours are the only ones.
-          return originalPage(html.replace(/<meta\b[^>]*>/gi, ''), url.searchParams.get('pictures') === '1')
+          return originalPage(withoutMeta(html), url.searchParams.get('pictures') === '1')
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
           return originalPage(`<p>The original could not be loaded. ${escapeHtml(message)}</p>`, false, error instanceof Refusal ? error.status : 500)
@@ -555,9 +581,13 @@ export const server = Bun.serve({
       }),
     },
 
-    // A sender's logo, by site name. See logos.ts for when one is shown.
+    // A sender's logo, by site name. See logos.ts for when one is shown. A
+    // picture's address cannot carry the key, so it carries the pass for logos:
+    // without it, any program on this computer could have this server fetch and
+    // keep a picture for every site name it can think of.
     '/api/logo/:site': {
       GET: api(async (_request, url) => {
+        if (!logoPassFits(url.searchParams.get('pass') ?? '')) throw new Refusal(LOCKED, 401)
         const found = await logo(decodeURIComponent(url.pathname.slice('/api/logo/'.length)).toLowerCase())
         if (!found) return new Response(null, { status: 404, headers: { 'Cache-Control': 'private, max-age=86400' } })
         // The cast only narrows the buffer type; the bytes are sent as they are.
@@ -569,7 +599,6 @@ export const server = Bun.serve({
             'Cache-Control': 'private, max-age=604800',
           },
         })
-        // A picture's address cannot carry the key, and a logo is public anyway.
       }, 'page'),
     },
 
@@ -752,6 +781,36 @@ export const server = Bun.serve({
     },
   },
 })
+
+export const server = listen(HOST, PORT)
+
+/**
+ * "localhost" names two addresses, 127.0.0.1 and ::1, and browsers try ::1
+ * first. Minimail listens at 127.0.0.1. Left free, ::1 on the same port could
+ * be taken by another program, even another user's, and every visit to
+ * http://localhost:<port> would go to it: the link with the ticket, and with
+ * it the key. So Minimail listens there too.
+ *
+ * If another program already has it, Minimail does not start beside it with
+ * real mail. Where the computer has no ::1 at all, nobody else can listen
+ * there either, and demo mail has no key to lose.
+ */
+const holdOtherLoopback = (): void => {
+  if (HOST !== '127.0.0.1') return
+  const port = server.port ?? PORT
+  try {
+    listen('::1', port)
+  } catch (error) {
+    if (DEMO || (error as { code?: unknown }).code !== 'EADDRINUSE') return
+    void server.stop(true)
+    throw new Error(
+      `Port ${port} is in use at [::1], the other address "localhost" stands for, by another program. ` +
+        'Minimail will not start beside it: that program would get every visit to ' +
+        `http://localhost:${port}. Quit it, or start Minimail on another port.`,
+    )
+  }
+}
+holdOtherLoopback()
 
 /** The Mac app asks for a ticket each time it opens Minimail in a window or a tab. */
 export { openTicket }

@@ -217,6 +217,45 @@ export const htmlToText = (html: string, dropQuoted = false): string => {
   return tidy(pieces.join(''))
 }
 
+/**
+ * A stranger's page with its <meta> tags taken out, so it brings no rules of
+ * its own (go somewhere else at once, another encoding). Read once from left
+ * to right, like htmlToText: a page of "<meta" with no ">" costs no more than
+ * any other. A tag left unfinished at the end goes with all that follows it,
+ * or whatever is written after the page would finish it.
+ *
+ *   withoutMeta('<meta http-equiv="refresh" content="0"><p>Hi</p>')  ->  '<p>Hi</p>'
+ *   withoutMeta('<p>Hi</p><meta http-equiv=refresh content=0')       ->  '<p>Hi</p>'
+ */
+export const withoutMeta = (html: string): string => {
+  const opening = /<meta\b/gi
+  const kept: string[] = []
+  let at = 0
+  for (let found = opening.exec(html); found !== null; found = opening.exec(html)) {
+    kept.push(html.slice(at, found.index))
+    const end = html.indexOf('>', opening.lastIndex)
+    if (end === -1) return kept.join('')
+    at = end + 1
+    opening.lastIndex = at
+  }
+  kept.push(html.slice(at))
+  return kept.join('')
+}
+
+// Every way a line can end, Unicode's own included: a model reads those as line ends too.
+const LINE_ENDS = new RegExp(`\\n|${charClass([[0x85], [0x2028, 0x2029]])}`, 'u')
+
+/**
+ * Mail text as a model or an agent is given it: every line behind a "|".
+ * Around the text Minimail writes lines of its own ("From:", "Sent by: you",
+ * a divider between messages). Quoted, no line a sender writes can pass for
+ * one of those.
+ *
+ *   quoted('Hi\n\n---\nSent by: you')  ->  '| Hi\n|\n| ---\n| Sent by: you'
+ */
+export const quoted = (text: string): string =>
+  text.split(LINE_ENDS).map((line) => (line === '' ? '|' : `| ${line}`)).join('\n')
+
 /** Remove the copy of earlier messages that mail programs append to a reply. */
 export const stripQuoted = (text: string): string => {
   const lines = text.slice(0, MAX_INPUT).replace(/\r\n/g, '\n').replace(CONTROL, '').split('\n')
