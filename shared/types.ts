@@ -7,6 +7,8 @@ export interface Account {
   readonly email: string
   /** Short name shown in the interface, e.g. "Work". */
   readonly label: string
+  /** Added below everything sent from this account. Empty for none. */
+  readonly signature: string
 }
 
 export interface Message {
@@ -32,7 +34,30 @@ export interface Message {
   readonly at: number
   /** Plain text. Links are embedded with the markers described in shared/links.ts. */
   readonly body: string
-  readonly attachments: readonly string[]
+  readonly attachments: readonly Attachment[]
+}
+
+/** A file to send, as the interface hands it to the server. */
+export interface OutgoingFile {
+  readonly name: string
+  /** The type the browser gave the file, e.g. "application/pdf". May be empty. */
+  readonly type: string
+  readonly size: number
+  /** The file's bytes, in base64. */
+  readonly data: string
+}
+
+/** The most a message may carry in files, as Gmail allows. */
+export const MAX_SEND_BYTES = 25_000_000
+
+/** A file carried by a message. */
+export interface Attachment {
+  /** Where the file sits in the message, e.g. "1.2". Empty when it cannot be fetched. */
+  readonly part: string
+  /** The file's name, made safe to show (see fileName in server/text.ts). */
+  readonly name: string
+  /** Size in bytes, as Gmail reports it. */
+  readonly size: number
 }
 
 export interface Thread {

@@ -30,5 +30,12 @@ export const formatFull = (time: number, now: number = Date.now()): string => {
   return `${formatShort(time, now)}, ${clock(time)}`
 }
 
+/** A file size for people: "840 bytes", "12 KB", "3.4 MB". */
+export const formatSize = (bytes: number): string => {
+  if (bytes < 1000) return `${bytes} bytes`
+  if (bytes < 1_000_000) return `${Math.round(bytes / 1000)} KB`
+  return `${(bytes / 1_000_000).toFixed(bytes < 10_000_000 ? 1 : 0)} MB`
+}
+
 /** The start of a body on one line, for previews. */
 export const snippet = (body: string): string => plainText(body).replace(/\s+/g, ' ').trim().slice(0, 160)

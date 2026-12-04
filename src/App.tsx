@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
-import type { AppState, Thread, ThreadAction, ThreadList as Listing, View } from '../shared/types'
+import type { AppState, OutgoingFile, Thread, ThreadAction, ThreadList as Listing, View } from '../shared/types'
 import { api, ChangedReply, errorText } from './api'
 import { Compose } from './components/Compose'
 import { Header, type HeaderProps } from './components/Header'
@@ -7,7 +7,7 @@ import { Help } from './components/Help'
 import { Reader } from './components/Reader'
 import { Settings } from './components/Settings'
 import { ThreadList } from './components/ThreadList'
-import { indexOf, initialState, listKey, reduce, withPending, type PendingAction, type Screen } from './store'
+import { emptyDraft, indexOf, initialState, listKey, reduce, withPending, type PendingAction, type Screen } from './store'
 
 const VIEWS: readonly View[] = ['inbox', 'spam', 'sent']
 
@@ -254,9 +254,9 @@ export const App = () => {
   const sendDraft = async () => {
     setSending(true)
     try {
-      const { account, to, subject, body } = state.draft
-      await api.send(account, to.trim(), subject.trim(), body)
-      dispatch({ type: 'draft', draft: { account, to: '', subject: '', body: '' } })
+      const { account } = state.draft
+      await api.send(state.draft)
+      dispatch({ type: 'draft', draft: emptyDraft(account) })
       dispatch({ type: 'toast', toast: { text: 'Sent' } })
       back()
       void refresh()
@@ -266,14 +266,14 @@ export const App = () => {
     setSending(false)
   }
 
-  const sendReply = async (thread: Thread, body: string) => {
+  const sendReply = async (thread: Thread, body: string, files: readonly OutgoingFile[]) => {
     const stillOpen = () => {
       const current = latest.current.screen
       return current.kind === 'thread' && current.thread.account === thread.account && current.thread.id === thread.id
     }
     let updated: Thread
     try {
-      updated = await api.reply(thread, body)
+      updated = await api.reply(thread, body, files)
     } catch (error) {
       if (error instanceof ChangedReply && stillOpen()) dispatch({ type: 'screen', screen: { kind: 'thread', thread: error.thread } })
       throw error
@@ -430,9 +430,10 @@ export const App = () => {
           key={`${openThread.account}:${openThread.id}`}
           thread={openThread}
           accountLabel={labelOf(openThread.account)}
+          signature={accounts.find((account) => account.id === openThread.account)?.signature ?? ''}
           header={header}
           onAct={(action) => perform(openThread, action)}
-          onReply={(body) => sendReply(openThread, body)}
+          onReply={(body, files) => sendReply(openThread, body, files)}
         />
       )}
 
@@ -445,7 +446,7 @@ export const App = () => {
           onChange={(draft) => dispatch({ type: 'draft', draft })}
           onSend={() => void sendDraft()}
           onDiscard={() => {
-            dispatch({ type: 'draft', draft: { ...state.draft, to: '', subject: '', body: '' } })
+            dispatch({ type: 'draft', draft: emptyDraft(state.draft.account) })
             back()
           }}
         />

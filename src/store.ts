@@ -1,4 +1,4 @@
-import type { AppState, Thread, ThreadAction, ThreadList, View } from '../shared/types'
+import type { AppState, OutgoingFile, Thread, ThreadAction, ThreadList, View } from '../shared/types'
 
 export type Screen =
   | { readonly kind: 'list' }
@@ -10,9 +10,15 @@ export type Screen =
 export interface Draft {
   readonly account: string
   readonly to: string
+  readonly cc: string
+  readonly bcc: string
   readonly subject: string
   readonly body: string
+  readonly files: readonly OutgoingFile[]
 }
+
+/** A blank message from this account. */
+export const emptyDraft = (account: string): Draft => ({ account, to: '', cc: '', bcc: '', subject: '', body: '', files: [] })
 
 export interface Toast {
   readonly text: string
@@ -65,7 +71,7 @@ export const initialState = (): State => ({
   unread: null,
   cursor: 0,
   screen: { kind: 'list' },
-  draft: { account: '', to: '', subject: '', body: '' },
+  draft: emptyDraft(''),
   toast: null,
 })
 

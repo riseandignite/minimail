@@ -1,0 +1,21 @@
+{
+  // Electrobun's types are not in node_modules: `bunx electrobun prepare`
+  // puts them in .hutch/devkit. (Its own tsconfig there uses baseUrl, which
+  // TypeScript 7 no longer accepts, so the two paths are named here.)
+  "compilerOptions": {
+    "target": "ESNext",
+    "lib": ["ESNext", "DOM"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "types": ["bun"],
+    "paths": {
+      "electrobun": ["../.hutch/devkit/api/sdks/main/index.ts"],
+      "electrobun/main": ["../.hutch/devkit/api/sdks/main/index.ts"]
+    }
+  },
+  "include": ["main.ts", "install.ts", "../electrobun.config.ts", "../src/assets.d.ts"]
+}

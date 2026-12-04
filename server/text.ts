@@ -1,5 +1,6 @@
 // Turning raw email into plain text, and plain text back into raw email.
 
+import { randomBytes } from 'node:crypto'
 import { domainToASCII } from 'node:url'
 import { encodeLink } from '../shared/links'
 
@@ -352,8 +353,41 @@ export const fileName = (raw: string): string => {
   return name.length <= 120 ? name : `${name.slice(0, 80)} ... ${name.slice(-30)}`
 }
 
+/**
+ * An attachment's name to save it under. Unlike fileName it is never shortened
+ * in the middle, but it loses what a file system would read as a folder, and
+ * anything that would hide the file ("..", a leading dot).
+ *
+ *   savedName('../../.ssh/config')  ->  'ssh_config'
+ */
+export const savedName = (raw: string): string => {
+  const name = displayText(raw, 5000)
+    .replace(/[\\/:*?"<>|]/g, '_')
+    .replace(/^[._\s]+/, '')
+  // Keep the end, where the extension is, if the name must be cut.
+  const kept = name.length <= 200 ? name : `${name.slice(0, 150)}${name.slice(-50)}`
+  return kept === '' ? 'attachment' : kept
+}
+
 /** Every address in a To, Cc or Reply-To header. */
 export const parseAddresses = (raw: string): Address[] => splitAddresses(raw.slice(0, 20_000)).map(parseAddress)
+
+/**
+ * Addresses typed into To, Cc or Bcc, as one header value of plain addresses.
+ * Throws, naming the field, when any entry is not one plain address: mail is
+ * only sent to addresses that can be shown exactly as they will be used.
+ *
+ *   recipients('a@x.test, Maya <m@y.test>', 'To')  ->  'a@x.test, m@y.test'
+ *   recipients('a@x.test; b@y.test', 'Cc')          ->  throws
+ */
+export const recipients = (raw: string, field: string): string => {
+  if (raw.length > 20_000) throw new Error(`${field} is too long.`)
+  const parsed = parseAddresses(raw)
+  const unreadable = parsed.find((address) => address.email === '')
+  if (unreadable) throw new Error(`${field} holds something that is not an address: ${unreadable.name}`)
+  if (parsed.length > 100) throw new Error(`${field} holds more than 100 addresses.`)
+  return parsed.map((address) => address.email).join(', ')
+}
 
 const isAscii = (text: string): boolean => /^[\x20-\x7e]*$/.test(text)
 
@@ -377,27 +411,77 @@ export const messageIds = (value: string): string =>
 
 export interface Outgoing {
   readonly from: string
+  readonly files?: readonly { readonly name: string; readonly type: string; readonly data: Uint8Array }[]
   readonly to: string
+  readonly cc?: string
+  readonly bcc?: string
   readonly subject: string
   readonly body: string
   readonly inReplyTo?: string
   readonly references?: string
 }
 
-/** A complete plain-text email, encoded the way Gmail's send endpoint wants it. */
-export const buildRaw = (mail: Outgoing): string => {
+/** Bytes as base64 in lines of 76, as mail wants. */
+const base64Lines = (bytes: Uint8Array): string =>
+  Buffer.from(bytes).toString('base64').replace(/(.{76})/g, '$1\r\n')
+
+/**
+ * The name parameters of an attached file. Plain ASCII names are written as
+ * they are; any other name is written twice, as RFC 2231 says and as older
+ * programs (Outlook among them) still expect.
+ */
+const fileParameter = (parameter: 'name' | 'filename', name: string): string => {
+  const clean = oneLine(name).replace(/["\\]/g, '_')
+  if (isAscii(clean)) return `${parameter}="${clean}"`
+  const percent = encodeURIComponent(clean).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)
+  return `${parameter}="${encodeHeader(clean)}"; ${parameter}*=UTF-8''${percent}`
+}
+
+// A media type the way a header needs it: "type/subtype" and nothing after.
+const MEDIA_TYPE = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/i
+
+/** A media type safe to write into a header; anything else is sent as plain bytes. */
+export const mediaType = (type: string): string => (MEDIA_TYPE.test(type) ? type.toLowerCase() : 'application/octet-stream')
+
+/**
+ * A complete email as bytes: plain text, and with files a multipart/mixed
+ * message whose first part is that text.
+ */
+export const buildMessage = (mail: Outgoing): Buffer => {
+  const text = Buffer.from(mail.body.replace(/\r?\n/g, '\r\n'), 'utf8')
+  const files = mail.files ?? []
+  // Only base64 lines follow, which can never hold a "-", so the boundary cannot appear in a part.
+  const boundary = `minimail-${randomBytes(12).toString('hex')}`
+  const content =
+    files.length === 0
+      ? ['Content-Type: text/plain; charset="UTF-8"', 'Content-Transfer-Encoding: base64']
+      : [`Content-Type: multipart/mixed; boundary="${boundary}"`]
   const headers = [
     `From: ${oneLine(mail.from)}`,
     `To: ${oneLine(mail.to)}`,
+    ...(mail.cc ? [`Cc: ${oneLine(mail.cc)}`] : []),
+    // Gmail sends to these and takes the header out of every copy it delivers.
+    ...(mail.bcc ? [`Bcc: ${oneLine(mail.bcc)}`] : []),
     `Subject: ${encodeHeader(oneLine(mail.subject))}`,
     ...(mail.inReplyTo ? [`In-Reply-To: ${oneLine(mail.inReplyTo)}`] : []),
     ...(mail.references ? [`References: ${oneLine(mail.references)}`] : []),
     'MIME-Version: 1.0',
-    'Content-Type: text/plain; charset="UTF-8"',
-    'Content-Transfer-Encoding: base64',
+    ...content,
   ]
-  const body = Buffer.from(mail.body.replace(/\r?\n/g, '\r\n'), 'utf8')
-    .toString('base64')
-    .replace(/(.{76})/g, '$1\r\n')
-  return Buffer.from(`${headers.join('\r\n')}\r\n\r\n${body}`, 'utf8').toString('base64url')
+  if (files.length === 0) return Buffer.from(`${headers.join('\r\n')}\r\n\r\n${base64Lines(text)}`, 'utf8')
+  const parts = [
+    ['Content-Type: text/plain; charset="UTF-8"', 'Content-Transfer-Encoding: base64', '', base64Lines(text)],
+    ...files.map((file) => [
+      `Content-Type: ${mediaType(file.type)}; ${fileParameter('name', file.name)}`,
+      `Content-Disposition: attachment; ${fileParameter('filename', file.name)}`,
+      'Content-Transfer-Encoding: base64',
+      '',
+      base64Lines(file.data),
+    ]),
+  ]
+  const body = parts.map((part) => `--${boundary}\r\n${part.join('\r\n')}\r\n`).join('') + `--${boundary}--\r\n`
+  return Buffer.from(`${headers.join('\r\n')}\r\n\r\n${body}`, 'utf8')
 }
+
+/** A complete email, encoded the way Gmail's send endpoint wants it. */
+export const buildRaw = (mail: Outgoing): string => buildMessage(mail).toString('base64url')

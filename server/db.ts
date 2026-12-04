@@ -84,7 +84,7 @@ export const kv = {
 
 // The parser produces both the cached thread and the input to cached AI results.
 // Raise this whenever a cached thread would come out differently if read again.
-const PARSER_VERSION = '3'
+const PARSER_VERSION = '4'
 export const upgradeMailCache = db.transaction(() => {
   if (kv.get('mail_parser_version') === PARSER_VERSION) return
   db.exec('DELETE FROM threads; DELETE FROM ai')
@@ -111,7 +111,32 @@ export const accountRows = (): AccountRow[] =>
 export const accountRow = (id: string): AccountRow | null =>
   db.query<AccountRow, [string]>('SELECT * FROM accounts WHERE id = ?').get(id)
 
-export const toAccount = (row: AccountRow): Account => ({ id: row.id, email: row.email, label: row.label })
+const signatureKey = (account: string): string => `signature:${account}`
+
+/** The account's signature, or '' for none. Kept in kv, so the demo's accounts can have one too. */
+export const signatureOf = (account: string): string => kv.get(signatureKey(account)) ?? ''
+
+export const saveSignature = (account: string, signature: string): void => kv.set(signatureKey(account), signature)
+
+export const forgetSignature = (account: string): void => {
+  db.run('DELETE FROM kv WHERE key = ?', [signatureKey(account)])
+}
+
+/**
+ * A message body with the account's signature below it, after the "-- " line
+ * that tells mail programs where a signature starts.
+ */
+export const signed = (account: string, body: string): string => {
+  const signature = signatureOf(account)
+  return signature === '' ? body : `${body}\n\n-- \n${signature}`
+}
+
+export const toAccount = (row: AccountRow): Account => ({
+  id: row.id,
+  email: row.email,
+  label: row.label,
+  signature: signatureOf(row.id),
+})
 
 export interface AiRow {
   tag: string | null

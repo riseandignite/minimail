@@ -81,6 +81,11 @@ button:disabled {
   cursor: default;
 }
 
+/* `hidden` must win over the display rules below, such as the one for inputs. */
+[hidden] {
+  display: none !important;
+}
+
 input,
 textarea {
   display: block;
@@ -489,8 +494,24 @@ img.avatar {
 }
 
 .attached {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
   margin-top: 10px;
   color: var(--faint);
+}
+
+.attached button,
+.attached > span:not(:first-child) {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.attached .problem {
+  flex-basis: 100%;
+  margin: 0;
 }
 
 .msg.folded {
@@ -582,6 +603,57 @@ img.avatar {
 
 .compose textarea {
   margin-top: 10px;
+}
+
+.field button {
+  flex: none;
+}
+
+/* Files to send: "Attach", then each file with a word to take it off. */
+.files {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+}
+
+.files .file {
+  overflow-wrap: anywhere;
+}
+
+.files .problem {
+  flex-basis: 100%;
+}
+
+.compose .files {
+  margin-top: 6px;
+}
+
+.reply .files {
+  margin-top: 10px;
+}
+
+/* What the server adds below a message: read-only, and quieter than the text above it. */
+.signature-preview {
+  font-size: var(--reading);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--faint);
+}
+
+.reply .signature-preview {
+  margin-top: 4px;
+}
+
+.signature {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.signature textarea {
+  line-height: 1.6;
 }
 
 /* Settings */

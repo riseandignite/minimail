@@ -138,6 +138,54 @@ test('the original of a message is served as a foreign page that can run nothing
   expect((await request(origin, 'original?' + new URLSearchParams({ account: owner, id: 't0', message: '../t0' }))).status).toBe(400)
 }))
 
+test('an attachment is only ever a download, never a page of Minimail', () => withServer(async (_dir, origin) => {
+  const address = 'attachment?' + new URLSearchParams({ account: owner, id: 't0', message: 't0-file', part: '1' })
+  const file = await request(origin, address)
+  expect(file.status).toBe(200)
+  // An HTML file from a stranger must not run as a page of this site.
+  expect(file.headers.get('content-type')).toBe('application/octet-stream')
+  expect(file.headers.get('x-content-type-options')).toBe('nosniff')
+  expect(file.headers.get('content-security-policy')).toStartWith('sandbox')
+  expect(file.headers.get('content-disposition')).toBe(
+    `attachment; filename="r_sum_ _final_.html"; filename*=UTF-8''r%C3%A9sum%C3%A9%20_final_.html`,
+  )
+  expect(await file.text()).toBe('<script>steal()</script>')
+
+  const foreign = await fetch(origin + '/api/' + address, { headers: { 'sec-fetch-site': 'cross-site' } })
+  expect(foreign.status).toBe(403)
+  for (const part of ['../1', '1;x', '']) {
+    expect((await request(origin, 'attachment?' + new URLSearchParams({ account: owner, id: 't0', message: 't0-file', part }))).status).toBe(400)
+  }
+  // The right message, asked for under another thread, is not found.
+  expect((await request(origin, 'attachment?' + new URLSearchParams({ account: owner, id: 't1', message: 't0-file', part: '1' }))).status).toBe(404)
+}))
+
+test('a new message is sent to checked addresses, signed, and with its files', () => withServer(async (dir, origin) => {
+  const signed: AppState = await (await request(origin, 'accounts/signature', { id: owner, signature: 'Nikita\u202e\n\n\n\nminimail.example' })).json()
+  // Hidden characters and runs of blank lines do not survive into a signature.
+  expect(signed.accounts[0]?.signature).toBe('Nikita\n\nminimail.example')
+
+  const mail = {
+    account: owner, to: 'Maya <maya@example.test>, jo@example.test', cc: 'sam@example.test', bcc: '', subject: 'Plans',
+    body: 'See attached.', files: [{ name: '../notes.txt', type: 'text/plain', data: Buffer.from('notes').toString('base64') }],
+  }
+  const refused: [string, string][] = [['to', 'maya@example.test; jo@example.test'], ['cc', '"x" <a@b> c@d'], ['bcc', 'not an address'], ['to', '']]
+  for (const [field, value] of refused) {
+    expect((await request(origin, 'send', { ...mail, [field]: value })).status).toBe(400)
+  }
+  expect((await request(origin, 'send', { ...mail, files: [{ name: 'x', type: '', data: 'not base64!' }] })).status).toBe(400)
+  expect(existsSync(join(dir, 'uploaded'))).toBe(false)
+
+  expect((await request(origin, 'send', mail)).status).toBe(200)
+  const upload = readFileSync(join(dir, 'uploaded'), 'utf8')
+  expect(upload).toStartWith('?uploadType=multipart ')
+  expect(upload).toContain('\r\nTo: maya@example.test, jo@example.test\r\nCc: sam@example.test\r\nSubject: Plans\r\n')
+  expect(upload).not.toContain('Bcc:')
+  expect(upload).toContain('filename="notes.txt"')
+  const text = /charset="UTF-8"\r\nContent-Transfer-Encoding: base64\r\n\r\n([A-Za-z0-9+/=\r\n]+?)\r\n--/.exec(upload)?.[1] ?? ''
+  expect(Buffer.from(text, 'base64').toString()).toBe('See attached.\r\n\r\n-- \r\nNikita\r\n\r\nminimail.example')
+}))
+
 test('a logo is never fetched for a name that is not a plain site', () => withServer(async (_dir, origin) => {
   // The fixture refuses every network destination but Gmail, so a 404 here also means nothing was fetched.
   for (const name of ['shop.example', 'gmail.com', 'localhost', '127.0.0.1', 'a.b.shop.example', 'shop.example%2F..%2Fx']) {

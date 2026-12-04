@@ -1,18 +1,22 @@
 import { useState } from 'react'
 import { disguisedHost, segments, type Segment } from '../../shared/links'
-import type { Message, Thread, ThreadAction } from '../../shared/types'
+import type { Attachment, Message, OutgoingFile, Thread, ThreadAction } from '../../shared/types'
 import { api, ChangedReply, errorText } from '../api'
-import { formatFull, snippet } from '../format'
+import { formatFull, formatSize, snippet } from '../format'
 import { Avatar, NOT_VERIFIED, unverified } from './Sender'
+import { Files } from './Files'
 import { Grow } from './Grow'
+import { Signature } from './Signature'
 import { Header, type HeaderProps, type Tool } from './Header'
 
 interface Props {
   readonly thread: Thread
   readonly accountLabel: string
+  /** The account's signature, added below the reply when it is sent. */
+  readonly signature: string
   readonly header: HeaderProps
   readonly onAct: (action: ThreadAction) => void
-  readonly onReply: (body: string) => Promise<void>
+  readonly onReply: (body: string, files: readonly OutgoingFile[]) => Promise<void>
 }
 
 type Summary = { status: 'idle' } | { status: 'loading' } | { status: 'done'; text: string }
@@ -48,6 +52,53 @@ const Body = ({ text }: { readonly text: string }) => (
   </p>
 )
 
+/**
+ * The files a message carries. Selecting one saves it to the computer, where
+ * the computer's own apps open it; it is never shown inside Minimail.
+ */
+const Attached = ({
+  attachments,
+  onSave,
+}: {
+  readonly attachments: readonly Attachment[]
+  readonly onSave: (attachment: Attachment) => Promise<void>
+}) => {
+  const [saving, setSaving] = useState<string | null>(null)
+  const [problem, setProblem] = useState<string | null>(null)
+  const save = async (attachment: Attachment) => {
+    setSaving(attachment.part)
+    setProblem(null)
+    try {
+      await onSave(attachment)
+    } catch (error) {
+      setProblem(`${attachment.name} could not be saved: ${errorText(error)}`)
+    }
+    setSaving(null)
+  }
+  return (
+    <div className="attached">
+      <span>Attached</span>
+      {attachments.map((attachment, index) =>
+        attachment.part === '' ? (
+          <span key={index}>{attachment.name}</span>
+        ) : (
+          <button
+            key={attachment.part}
+            type="button"
+            title={`Save ${attachment.name}`}
+            disabled={saving !== null}
+            onClick={() => void save(attachment)}
+          >
+            {attachment.name}
+            <span className="faint"> {saving === attachment.part ? 'saving…' : formatSize(attachment.size)}</span>
+          </button>
+        ),
+      )}
+      {problem && <p className="problem">{problem}</p>}
+    </div>
+  )
+}
+
 // Whether HTML mail opens the way its sender laid it out. The last choice of
 // Original or Text is kept, so the next message opens the same way.
 const ORIGINAL_KEY = 'minimail:original'
@@ -69,10 +120,11 @@ const senderLine = (message: Message, accountLabel: string): string =>
     .filter((part) => part !== '')
     .join(' ')
 
-export const Reader = ({ thread, accountLabel, header, onAct, onReply }: Props) => {
+export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply }: Props) => {
   const last = thread.messages[thread.messages.length - 1]
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(last ? [last.id] : []))
   const [reply, setReply] = useState('')
+  const [files, setFiles] = useState<readonly OutgoingFile[]>([])
   const [reviewRecipients, setReviewRecipients] = useState(false)
   const [busy, setBusy] = useState<'drafting' | 'sending' | null>(null)
   const [note, setNote] = useState<string | null>(null)
@@ -119,8 +171,9 @@ export const Reader = ({ thread, accountLabel, header, onAct, onReply }: Props) 
     setBusy('sending')
     setNote(null)
     try {
-      await onReply(reply.trim())
+      await onReply(reply.trim(), files)
       setReply('')
+      setFiles([])
     } catch (error) {
       if (error instanceof ChangedReply) setReviewRecipients(true)
       setNote(`Not sent: ${errorText(error)}`)
@@ -169,7 +222,10 @@ export const Reader = ({ thread, accountLabel, header, onAct, onReply }: Props) 
                 <Body text={message.body} />
               )}
               {message.attachments.length > 0 && (
-                <p className="attached">Attached: {message.attachments.join(', ')}</p>
+                <Attached
+                  attachments={message.attachments}
+                  onSave={(attachment) => api.saveAttachment(thread.account, thread.id, message.id, attachment)}
+                />
               )}
             </section>
           ) : (
@@ -190,7 +246,7 @@ export const Reader = ({ thread, accountLabel, header, onAct, onReply }: Props) 
 
         {!thread.inSpam && (
           <form
-            className={reply === '' ? 'reply' : 'reply started'}
+            className={reply === '' && files.length === 0 ? 'reply' : 'reply started'}
             onSubmit={(event) => {
               event.preventDefault()
               void send()
@@ -228,6 +284,8 @@ export const Reader = ({ thread, accountLabel, header, onAct, onReply }: Props) 
                 }
               }}
             />
+            {signature !== '' && <Signature text={signature} />}
+            <Files files={files} disabled={busy !== null} onChange={setFiles} />
             <div className="reply-actions">
               <button type="submit" className="strong" disabled={reply.trim() === '' || busy !== null || reviewRecipients}>
                 {busy === 'sending' ? 'Sending…' : 'Send'}

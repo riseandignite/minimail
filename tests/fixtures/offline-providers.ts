@@ -33,6 +33,10 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     const ids = flag('barrier') ? ['t11'] : Array.from({ length: 11 }, (_, i) => 't' + i)
     return Response.json({ threads: ids.map((id) => ({ id, historyId: '1' })) })
   }
+  if (path === '/upload/messages/send') {
+    log('uploaded', url.search + ' ' + await new Response(init?.body).text())
+    return Response.json({ id: 'sent' })
+  }
   if (path === '/messages/send') {
     log('sent', String(init?.body))
     return Response.json({ id: 'sent' })
@@ -41,6 +45,10 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   if (path === '/messages/t0-page') {
     const page = '<meta http-equiv="refresh" content="0;url=https://evil.example/"><script>steal()</script><p>Hello</p>'
     return Response.json({ id: 't0-page', threadId: 't0', payload: { mimeType: 'text/html', body: { data: Buffer.from(page).toString('base64url') } } })
+  }
+  if (path === '/messages/t0-file') {
+    const file = { partId: '1', mimeType: 'text/html', filename: 'résumé "final".html', body: { data: Buffer.from('<script>steal()</script>').toString('base64url') } }
+    return Response.json({ id: 't0-file', threadId: 't0', payload: { mimeType: 'multipart/mixed', parts: [file] } })
   }
   if (!/^\/threads\/t\d+$/.test(path)) throw new Error('Unexpected Gmail path')
   const id = path.split('/').at(-1)

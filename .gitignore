@@ -3,3 +3,9 @@ dist
 .env
 *.db
 .DS_Store
+
+# mac app (electrobun)
+.hutch/
+.cottontail-tmp/
+build/
+artifacts/

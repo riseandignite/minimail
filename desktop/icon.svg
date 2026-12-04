@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Minimail's app icon: a plain white tile and a lowercase m. desktop/icon.iconset is made from this file (see the README). -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#fff" stroke="#e2e2e2" stroke-width="4"/>
+  <path d="M330 652 V462 a90 90 0 0 1 180 0 V652 M510 462 a90 90 0 0 1 180 0 V652"
+        fill="none" stroke="#000" stroke-width="56" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

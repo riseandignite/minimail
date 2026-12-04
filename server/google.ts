@@ -12,6 +12,7 @@ const REVOKE_URL = 'https://oauth2.googleapis.com/revoke'
 // Read, send and label mail. It cannot permanently delete anything.
 const SCOPE = 'https://www.googleapis.com/auth/gmail.modify'
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me'
+const GMAIL_UPLOAD = 'https://gmail.googleapis.com/upload/gmail/v1/users/me'
 
 interface Client {
   readonly id: string
@@ -182,11 +183,43 @@ const accessToken = async (account: string, force = false): Promise<string> => {
   return refresh(row)
 }
 
-/** Call the Gmail API as one account. `path` starts with a slash, e.g. '/threads'. */
-export const gmail = async <T>(account: string, path: string, init: RequestInit = {}, allowed?: () => boolean): Promise<T> => {
+/**
+ * Send a whole message to Gmail's upload address, which takes up to 35 MB where
+ * the ordinary one takes far less. `path` is '/messages/send'; `metadata` holds
+ * what the ordinary call would carry beside the message, such as its thread.
+ */
+export const gmailUpload = async <T>(account: string, path: string, metadata: object, message: Uint8Array): Promise<T> => {
+  const boundary = `minimail-upload-${crypto.randomUUID()}`
+  const body = Buffer.concat([
+    Buffer.from(
+      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n` +
+        `--${boundary}\r\nContent-Type: message/rfc822\r\n\r\n`,
+    ),
+    message,
+    Buffer.from(`\r\n--${boundary}--\r\n`),
+  ])
+  return gmail<T>(account, `${path}?uploadType=multipart`, {
+    method: 'POST',
+    headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+    body,
+  }, undefined, undefined, GMAIL_UPLOAD)
+}
+
+/**
+ * Call the Gmail API as one account. `path` starts with a slash, e.g. '/threads'.
+ * `limit` caps the answer's size in bytes; only attachments need more than the default.
+ */
+export const gmail = async <T>(
+  account: string,
+  path: string,
+  init: RequestInit = {},
+  allowed?: () => boolean,
+  limit?: number,
+  base = GMAIL,
+): Promise<T> => {
   const call = async (token: string): Promise<Response> => {
     if (allowed && !allowed()) throw new DOMException('Mail action cancelled.', 'AbortError')
-    return fetch(`${GMAIL}${path}`, {
+    return fetch(`${base}${path}`, {
       ...init,
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...init.headers },
     })
@@ -197,5 +230,5 @@ export const gmail = async <T>(account: string, path: string, init: RequestInit 
     const detail = (await readMailJson(response, 64 * 1024).catch(() => null)) as { error?: { message?: string } } | null
     throw new Error(`Gmail said ${response.status}: ${detail?.error?.message ?? response.statusText}`)
   }
-  return readMailJson<T>(response)
+  return readMailJson<T>(response, limit)
 }

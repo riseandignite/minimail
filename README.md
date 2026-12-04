@@ -6,45 +6,45 @@ you actually want.
 everyone has a picture of their ideal mail client. almost nobody builds it,
 because first you have to get through sign-in, expiring tokens, mime, threading,
 senders who lie and html that wants to run code. minimail is that part, done
-carefully and kept small enough to read in an afternoon. fork it and build the
-rest.
+carefully. fork it and build the rest.
 
-## what it stands for
-
-- **a floor, not a ceiling.** read, reply, write, archive, spam, search, several
-  accounts. everything past that is yours.
-- **small enough to hold in your head.** about 5,000 lines, three runtime
-  dependencies. one reducer, one stylesheet, one file per screen.
-- **fork, don't configure.** there is no plugin system. change the code.
-- **safe at the bottom, so you can be bold on top.** email is text written by
-  strangers. the layers you build on assume that, and the tests check it.
-- **yours, all the way down.** it runs on your computer, through your google
-  project. there is no minimail service and no minimail account.
-- **the model reads; you act.** claude can read a message and answer. it cannot
-  send, delete or browse. nothing goes out without you.
-- **nothing you can't take back.** it cannot permanently delete anything.
-- **plain.** no icons, lines or cards: every control is a word. a blank page for
-  your own taste.
-
-## try it
+## mac app
 
 ```bash
 bun install
 ```
 
 ```bash
-bun run demo
+bun run app
 ```
 
-open http://localhost:8787. invented mail, nothing connected.
+this builds `Minimail.app`, puts it in `/Applications` (or `~/Applications` if
+that is not writable) and opens it. run it again after pulling changes: it quits
+the running copy and replaces it. `bun run app:build` only builds, into
+`build/stable-macos-arm64/` (`-x64` on intel). you need a mac and
+[bun](https://bun.sh); there is no download, you build it yourself.
+
+it runs the same server as `bun start` inside the app,
+on `127.0.0.1:8790`, so it can run next to `bun dev`. it uses the mac's own
+webkit, not a bundled chromium.
+
+- closing the window keeps minimail running. the dock icon brings it back.
+- google sign-in opens in your default browser, then comes back to the app.
+- links in mail open in your browser. only web and mailto links leave the app.
+- the app and `bun start` share accounts and mail (`~/.minimail`).
+
+`bun run app:dev` builds and opens it with logs in the terminal.
+
+the first build downloads electrobun's toolchain (hutch) into `~/.hutch`, and its
+installer adds `~/.hutch/bin` to your `PATH` with a line in `~/.zshrc` without
+asking. delete that line if you don't want it; the build still works. the
+icon is drawn in `desktop/icon.svg`; after changing it, remake the iconset with
+`rsvg-convert` at 16, 32, 128, 256 and 512 px, each also at 2x.
 
 ## use it with gmail
 
-```bash
-bun start
-```
-
-open http://localhost:8787, choose settings and follow the steps there. in short:
+in the app, or in the browser (below), choose settings and follow the steps
+there. in short:
 
 1. create a google cloud project and turn on the gmail api.
 2. set up the sign-in screen with audience external.
@@ -54,9 +54,25 @@ open http://localhost:8787, choose settings and follow the steps there. in short
    fields on the branding page are saved.
 5. paste the client id and secret into settings, then connect each account.
 
-the id and secret can also go in `.env` as `GOOGLE_CLIENT_ID` and
-`GOOGLE_CLIENT_SECRET`. minimail asks google for one permission, `gmail.modify`:
-read, send and label mail.
+with `bun start`, the id and secret can also go in `.env` as `GOOGLE_CLIENT_ID`
+and `GOOGLE_CLIENT_SECRET`. the app does not read `.env`. minimail asks google for
+one permission, `gmail.modify`: read, send and label mail.
+
+## in a browser
+
+```bash
+bun run demo
+```
+
+open http://localhost:8787. invented mail, nothing connected, gone when you stop
+it.
+
+```bash
+bun start
+```
+
+open http://localhost:8787 for your real mail. this is also the way to work on
+minimail: `bun dev` reloads as you edit.
 
 ## claude
 
@@ -75,8 +91,9 @@ no settings, in an empty folder (`server/claude.ts`).
 
 - sign-in keys: the macos keychain, service `Minimail`. elsewhere, or with
   `MINIMAIL_KEYCHAIN=0`, the database.
-- `~/.minimail/minimail.db`, readable only by you: accounts, cached threads, tags,
-  summaries. `MINIMAIL_HOME` moves it.
+- `~/.minimail/minimail.db`, readable only by you: accounts, signatures, cached
+  threads, tags, summaries. `MINIMAIL_HOME` moves it. attachments are not kept:
+  each is fetched from gmail when you save it.
 - mail travels between google and your computer. text you summarize, draft from
   or tag goes to anthropic. "tag new mail" (off by default) sends the sender,
   subject and first 1,200 characters of incoming mail.
@@ -95,6 +112,11 @@ built for one person on their own computer.
 - only web and mailto links work. a link whose words name one site while it goes
   to another says so.
 - invisible characters are removed before you or claude read the text.
+- attachments only ever download, under a name that cannot reach another folder
+  or hide its real ending. they never open inside minimail, where a web page
+  attachment could act as minimail itself.
+- mail goes only to addresses that read as plain addresses, the same ones you
+  see. bcc recipients are not shown to anyone else.
 - if the reply target changes after you looked, sending pauses with the draft
   intact.
 - the server listens on `127.0.0.1`, answers only its own page and refuses to be
@@ -102,8 +124,9 @@ built for one person on their own computer.
   `MINIMAIL_ALLOW_NETWORK=1` opens it to a network; do that only on one that is
   yours alone.
 
-not covered yet: other programs on your computer can reach `localhost:8787` and
-read the unencrypted database. on a stolen, unlocked mac, remove accounts in
+not covered yet: other programs on your computer can reach `localhost:8787` (8790
+for the app) and read the unencrypted database. the app is not signed or
+notarized: build it yourself. on a stolen, unlocked mac, remove accounts in
 settings, or revoke at https://myaccount.google.com/permissions.
 
 `bun test` pushes hostile mail through the gmail layer
@@ -137,13 +160,14 @@ server/index.ts     routes, request checks, background tagging
 src/store.ts        all interface state, one reducer
 src/components/     one file per screen
 src/styles.css      the whole look
+desktop/main.ts     the mac app: window, menus, which links may leave
 tests/              hostile mail, pushed through the gmail layer
 ```
 
 ## not there yet
 
-- opening or sending attachments (their names are listed).
-- drafts saved to gmail, signatures, cc and bcc.
+- drafts saved to gmail. a message you are writing lasts until you close minimail.
+- cc on replies: a reply goes to the people it answers.
 - a login for using it from a phone.
 
 ## license

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { Account, AccountRemoval, AppState } from '../../shared/types'
 import { api, errorText } from '../api'
 import { GmailGuide } from './GmailGuide'
+import { Grow } from './Grow'
 import { Header, type HeaderProps } from './Header'
 
 interface Props {
@@ -48,6 +49,36 @@ const AccountRow = ({ account, onApp, onRemove }: { readonly account: Account; r
         </button>
       )}
     </li>
+  )
+}
+
+/** One account's signature, saved when you leave the field. */
+const SignatureRow = ({ account, labelled, onApp }: { readonly account: Account; readonly labelled: boolean; readonly onApp: Props['onApp'] }) => {
+  const [signature, setSignature] = useState(account.signature)
+  const [problem, setProblem] = useState<string | null>(null)
+  const save = async () => {
+    if (signature === account.signature) return
+    setProblem(null)
+    try {
+      const app = await api.saveSignature(account.id, signature)
+      onApp(app)
+      // The server tidies what it keeps; show that.
+      setSignature(app.accounts.find((each) => each.id === account.id)?.signature ?? signature)
+    } catch (error) {
+      setProblem(`Not saved: ${errorText(error)}`)
+    }
+  }
+  return (
+    <div className="signature" onBlur={() => void save()}>
+      {labelled && <span className="faint">{account.label}</span>}
+      <Grow
+        value={signature}
+        placeholder={`No signature for ${account.email}`}
+        label={`Signature for ${account.email}`}
+        onChange={setSignature}
+      />
+      {problem && <p className="problem">{problem}</p>}
+    </div>
   )
 }
 
@@ -174,6 +205,16 @@ export const Settings = ({ app, header, onApp }: Props) => {
             </p>
           )}
         </section>
+
+        {accounts.length > 0 && (
+          <section>
+            <h2>Signatures</h2>
+            <p className="faint">Added below everything you send from the account, after a line with two dashes.</p>
+            {accounts.map((account) => (
+              <SignatureRow key={account.id} account={account} labelled={accounts.length > 1} onApp={onApp} />
+            ))}
+          </section>
+        )}
 
         <section>
           <h2>Accounts</h2>

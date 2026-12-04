@@ -1,14 +1,15 @@
 // Gmail as a Mailbox: listing, reading, labelling and sending through the
 // Gmail API, with fetched threads cached in SQLite.
 
-import type { Message, Thread, ThreadAction, ThreadList, View } from '../shared/types'
+import type { Attachment, Message, Thread, ThreadAction, ThreadList, View } from '../shared/types'
 import { accountRow, aiRow, db } from './db'
 import { MailLimit, LIMITED_BODY } from './mailLimits'
 import { logoDomain } from './logos'
-import { gmail } from './google'
+import { gmail, gmailUpload } from './google'
 import { checkReplyTarget } from './mailbox'
-import type { Mailbox, NewMail } from './mailbox'
+import type { AttachmentFile, Mailbox, NewMail } from './mailbox'
 import {
+  buildMessage,
   buildRaw,
   cleanPlain,
   decodeHeader,
@@ -18,16 +19,19 @@ import {
   messageIds,
   parseAddress,
   parseAddresses,
+  savedName,
   stripQuoted,
+  type Outgoing,
 } from './text'
 
 const PAGE = 40
 
 interface GmailPart {
+  partId?: string
   mimeType?: string
   filename?: string
   headers?: { name: string; value: string }[]
-  body?: { data?: string; attachmentId?: string }
+  body?: { data?: string; attachmentId?: string; size?: number }
   parts?: GmailPart[]
 }
 
@@ -162,6 +166,15 @@ const decodeBody = (part: GmailPart): string => {
 }
 
 interface BodyParts { preferred: GmailPart; plain?: GmailPart }
+
+// Gmail numbers each part by where it sits: "0", "1.2". Anything else is not a part id.
+export const PART_ID = /^\d{1,4}(?:\.\d{1,4}){0,31}$/
+
+const attachmentOf = (part: GmailPart): Attachment => ({
+  part: PART_ID.test(part.partId ?? '') ? (part.partId as string) : '',
+  name: fileName(part.filename ?? ''),
+  size: Math.max(0, Math.floor(Number(part.body?.size) || 0)),
+})
 interface PartBudget { parts: number; bytes: number }
 
 const isHtml = (part: GmailPart): boolean => part.mimeType?.toLowerCase() === 'text/html'
@@ -170,11 +183,11 @@ const isHtml = (part: GmailPart): boolean => part.mimeType?.toLowerCase() === 't
 // the depth limit. Only multipart/alternative may replace a plain body with HTML.
 // Attachment names are added to `attachments` as they are met, so the ones found
 // before a limit is hit are kept.
-const findBody = (root: GmailPart, budget: PartBudget, attachments: string[]): BodyParts | undefined => {
+const findBody = (root: GmailPart, budget: PartBudget, attachments: Attachment[]): BodyParts | undefined => {
   const visit = (part: GmailPart, depth: number, allowBody: boolean): BodyParts | undefined => {
     if (depth > 32 || ++budget.parts > 2048) throw new MailLimit()
     const type = part.mimeType?.toLowerCase() ?? ''
-    if (part.filename) attachments.push(fileName(part.filename))
+    if (part.filename) attachments.push(attachmentOf(part))
     if (part.filename || headers(part, 'Content-Disposition').some((value) => !/^inline(?:\s*;|\s*$)/i.test(value.trim())) || type.startsWith('message/')) return
     const children = part.parts ?? []
     if (!type.startsWith('multipart/')) {
@@ -203,7 +216,7 @@ const findBody = (root: GmailPart, budget: PartBudget, attachments: string[]): B
 }
 
 const readMessage = (root: GmailPart, isReply: boolean, budget: PartBudget) => {
-  const attachments: string[] = []
+  const attachments: Attachment[] = []
   try {
     const selected = findBody(root, budget, attachments)
     if (!selected) return { body: '', attachments }
@@ -270,6 +283,24 @@ const withInlineImages = async (account: string, messageId: string, root: GmailP
     embedded.set(id, `data:${image.mimeType?.toLowerCase()};base64,${bytes.toString('base64')}`)
   }
   return html.replace(CID, (address, id: string) => embedded.get(id) ?? address)
+}
+
+// Gmail will not send more than 25 MB, so no attachment of a real message is larger.
+const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
+
+/** The part with this id, if it is a file. Gives up past the same depth and count as findBody. */
+const filePart = (root: GmailPart, partId: string): GmailPart | undefined => {
+  let seen = 0
+  const visit = (part: GmailPart, depth: number): GmailPart | undefined => {
+    if (depth > 32 || ++seen > 2048) return undefined
+    if (part.partId === partId) return part.filename ? part : undefined
+    for (const child of part.parts ?? []) {
+      const found = visit(child, depth + 1)
+      if (found) return found
+    }
+    return undefined
+  }
+  return visit(root, 0)
 }
 
 const limitedThread = (id: string): StoredThread => ({
@@ -429,6 +460,19 @@ const CHANGES: Readonly<Record<ThreadAction, { addLabelIds: string[]; removeLabe
 
 const fromHeader = (account: string): string => accountRow(account)?.email ?? account
 
+/**
+ * Hand a message to Gmail to send. Plain text goes the ordinary way; a message
+ * with files goes to the upload address, which takes messages up to 35 MB.
+ */
+const deliver = async (account: string, mail: Outgoing, threadId?: string): Promise<void> => {
+  const thread = threadId ? { threadId } : {}
+  if ((mail.files ?? []).length === 0) {
+    await gmail(account, '/messages/send', { method: 'POST', body: JSON.stringify({ raw: buildRaw(mail), ...thread }) })
+  } else {
+    await gmailUpload(account, '/messages/send', thread, buildMessage(mail))
+  }
+}
+
 export const gmailbox: Mailbox = {
   async list(account, view, query): Promise<ThreadList> {
     const params = new URLSearchParams({ maxResults: String(PAGE) })
@@ -471,6 +515,32 @@ export const gmailbox: Mailbox = {
     return withInlineImages(account, messageId, raw.payload, decodeBody(part))
   },
 
+  async attachment(account, id, messageId, partId): Promise<AttachmentFile | null> {
+    if (!PART_ID.test(partId)) return null
+    const raw = await gmail<GmailMessage & { threadId?: string }>(account, `/messages/${encodeURIComponent(messageId)}?format=full`)
+    // The message must belong to the thread asked about, as with the original.
+    if (raw.threadId !== id || !raw.payload) return null
+    const part = filePart(raw.payload, partId)
+    if (!part) return null
+    const attachmentId = part.body?.attachmentId
+    const data =
+      part.body?.data ??
+      (attachmentId
+        ? (await gmail<{ data?: string }>(
+            account,
+            `/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`,
+            {},
+            undefined,
+            // Base64 is a third larger than the file, plus room for the JSON around it.
+            Math.ceil(MAX_ATTACHMENT_BYTES * 4 / 3) + 64 * 1024,
+          )).data
+        : undefined)
+    if (data === undefined) return null
+    const bytes = Buffer.from(data, 'base64url')
+    if (bytes.length > MAX_ATTACHMENT_BYTES) throw new MailLimit()
+    return { name: savedName(part.filename ?? ''), data: new Uint8Array(bytes) }
+  },
+
   async act(account, id, action) {
     await gmail(account, `/threads/${encodeURIComponent(id)}/modify`, { method: 'POST', body: JSON.stringify(CHANGES[action]) })
     // The cached copy now has stale labels; the next list fetches it again.
@@ -491,11 +561,10 @@ export const gmailbox: Mailbox = {
   },
 
   async send(account, mail: NewMail) {
-    const raw = buildRaw({ from: fromHeader(account), ...mail })
-    await gmail(account, '/messages/send', { method: 'POST', body: JSON.stringify({ raw }) })
+    await deliver(account, { from: fromHeader(account), ...mail })
   },
 
-  async reply(account, id, body, expected) {
+  async reply(account, id, body, expected, files = []) {
     const stored = await load(account, id)
     const target = replyTarget(stored)
     if (!target) throw new Error('This thread has no message to reply to.')
@@ -506,7 +575,7 @@ export const gmailbox: Mailbox = {
       // it that was never shown here.
       throw new Error('The reply address of this message cannot be read safely. Write a new message instead.')
     }
-    const raw = buildRaw({
+    await deliver(account, {
       from: fromHeader(account),
       to: recipients.join(', '),
       subject: /^re:/i.test(stored.subject) ? stored.subject : `Re: ${stored.subject}`,
@@ -514,8 +583,8 @@ export const gmailbox: Mailbox = {
       // Both come from the other person's mail, so only real message ids are passed on.
       inReplyTo: messageIds(target.rfcId),
       references: messageIds(`${target.references} ${target.rfcId}`),
-    })
-    await gmail(account, '/messages/send', { method: 'POST', body: JSON.stringify({ raw, threadId: id }) })
+      files,
+    }, id)
     return toThread(account, await load(account, id))
   },
 

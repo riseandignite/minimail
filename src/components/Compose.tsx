@@ -1,6 +1,9 @@
+import { useState } from 'react'
 import type { Account } from '../../shared/types'
 import type { Draft } from '../store'
+import { Files } from './Files'
 import { Grow } from './Grow'
+import { Signature } from './Signature'
 import { Header, type HeaderProps } from './Header'
 
 interface Props {
@@ -21,6 +24,8 @@ const nextAccount = (draft: Draft, accounts: readonly Account[]): Draft => {
 
 export const Compose = ({ draft, accounts, sending, header, onChange, onSend, onDiscard }: Props) => {
   const from = accounts.find((account) => account.id === draft.account)
+  // Cc and Bcc stay hidden until asked for, or while either holds an address.
+  const [copies, setCopies] = useState(draft.cc !== '' || draft.bcc !== '')
   const ready = from !== undefined && draft.to.trim() !== '' && draft.body.trim() !== '' && !sending
   const send = () => {
     if (ready) onSend()
@@ -56,16 +61,41 @@ export const Compose = ({ draft, accounts, sending, header, onChange, onSend, on
             {from ? `${from.label}, ${from.email}` : 'No account connected'}
           </button>
         </div>
-        <label className="field">
-          <span className="label">To</span>
+        <div className="field">
+          <label className="label" htmlFor="compose-to">To</label>
           <input
+            id="compose-to"
             autoFocus
-            type="email"
+            type="text"
+            inputMode="email"
+            autoCapitalize="off"
+            spellCheck={false}
             autoComplete="off"
             value={draft.to}
             onChange={(event) => onChange({ ...draft, to: event.target.value })}
           />
-        </label>
+          {!copies && (
+            <button type="button" className="faint" onClick={() => setCopies(true)}>
+              Cc Bcc
+            </button>
+          )}
+        </div>
+        {copies &&
+          (['cc', 'bcc'] as const).map((field) => (
+            <label key={field} className="field">
+              <span className="label">{field === 'cc' ? 'Cc' : 'Bcc'}</span>
+              <input
+                autoFocus={field === 'cc'}
+                type="text"
+                inputMode="email"
+                autoCapitalize="off"
+                spellCheck={false}
+                autoComplete="off"
+                value={draft[field]}
+                onChange={(event) => onChange({ ...draft, [field]: event.target.value })}
+              />
+            </label>
+          ))}
         <label className="field">
           <span className="label">Subject</span>
           <input
@@ -80,6 +110,8 @@ export const Compose = ({ draft, accounts, sending, header, onChange, onSend, on
           minRows={8}
           onChange={(body) => onChange({ ...draft, body })}
         />
+        {from && from.signature !== '' && <Signature text={from.signature} />}
+        <Files files={draft.files} disabled={sending} onChange={(files) => onChange({ ...draft, files })} />
       </form>
     </>
   )

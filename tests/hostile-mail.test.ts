@@ -15,9 +15,10 @@ process.env.MINIMAIL_HOME = mkdtempSync(join(tmpdir(), 'minimail-test-'))
 process.env.MINIMAIL_KEYCHAIN = '0'
 
 interface Part {
+  partId?: string
   mimeType: string
   headers?: { name: string; value: string }[]
-  body?: { data?: string; attachmentId?: string }
+  body?: { data?: string; attachmentId?: string; size?: number }
   filename?: string
   parts?: Part[]
 }
@@ -88,8 +89,10 @@ const THREADS = [
             '<a href="https://accounts.google.com@evil.example/">Google</a></p>' +
             '<span style="font-size:0">hidden words</span>',
         ),
-        part('application/pdf', '', { filename: `invoice.pdf${' '.repeat(60)}.exe`, body: { attachmentId: 'a1' } }),
-        part('application/pdf', '', { filename: `${'x'.repeat(300)}.pdf.exe`, body: { attachmentId: 'a2' } }),
+        part('application/pdf', '', { partId: '2', filename: `invoice.pdf${' '.repeat(60)}.exe`, body: { attachmentId: 'a1', size: 2048 } }),
+        part('application/pdf', '', { partId: '3', filename: `${'x'.repeat(300)}.pdf.exe`, body: { attachmentId: 'a2' } }),
+        part('text/html', '<script>steal()</script>', { partId: '4', filename: `../../.ssh/${String.fromCodePoint(0x202e)}fdp.exe` }),
+        part('text/plain', '', { partId: '../5', filename: 'odd-part.txt' }),
       ],
     },
   ),
@@ -130,8 +133,13 @@ const THREADS = [
 
 const modified: string[] = []
 const sent: { raw: string }[] = []
+const uploaded: { path: string; metadata: object; message: string }[] = []
 
 mock.module('../server/google', () => ({
+  gmailUpload: async (_account: string, path: string, metadata: object, message: Uint8Array) => {
+    uploaded.push({ path, metadata, message: Buffer.from(message).toString() })
+    return {}
+  },
   gmail: async (_account: string, path: string, init: { body?: string } = {}) => {
     if (path.startsWith('/threads?')) return { threads: THREADS.map(({ id, historyId }) => ({ id, historyId })) }
     if (path.startsWith('/labels/')) return { threadsUnread: 0 }
@@ -144,6 +152,7 @@ mock.module('../server/google', () => ({
       return {}
     }
     const id = decodeURIComponent(path.split('/')[2]?.split('?')[0] ?? '')
+    if (path.includes('/attachments/a1')) return { data: base64('%PDF-1.7 invoice') }
     if (path.includes('/attachments/')) return { data: base64('PNG-TEN') }
     if (path.startsWith('/messages/')) {
       const owner = THREADS.find((candidate) => candidate.messages.some((message) => message.id === id))
@@ -221,9 +230,24 @@ test('links to this computer, relative links and file links are not links', () =
 
 test('file names keep their end and lose their padding', () => {
   const [padded, long] = first('spoof').attachments
-  expect(padded).toBe('invoice.pdf .exe')
-  expect(long?.endsWith('.pdf.exe')).toBe(true)
-  expect(long?.length).toBeLessThan(130)
+  expect(padded).toEqual({ part: '2', name: 'invoice.pdf .exe', size: 2048 })
+  expect(long?.name.endsWith('.pdf.exe')).toBe(true)
+  expect(long?.name.length).toBeLessThan(130)
+})
+
+test('an attachment is fetched only by a real part id, from a message in the thread asked about', async () => {
+  const message = first('spoof').id
+  const invoice = await gmailbox.attachment(ME, 'spoof', message, '2')
+  expect(new TextDecoder().decode(invoice?.data)).toBe('%PDF-1.7 invoice')
+  // A name that reaches out of its folder or hides its real extension is saved as plain text.
+  const sneaky = await gmailbox.attachment(ME, 'spoof', message, '4')
+  expect(sneaky?.name).toBe('ssh_fdp.exe')
+  // A part Gmail did not number the usual way is listed, but cannot be fetched.
+  expect(first('spoof').attachments.at(-1)).toMatchObject({ part: '', name: 'odd-part.txt' })
+  expect(await gmailbox.attachment(ME, 'spoof', message, '../5')).toBeNull()
+  // The body is a part too, but not a file.
+  expect(await gmailbox.attachment(ME, 'spoof', message, '0')).toBeNull()
+  expect(await gmailbox.attachment(ME, 'honest', message, '2')).toBeNull()
 })
 
 test('a reply goes to exactly the addresses shown, and carries nothing smuggled in', async () => {
@@ -234,6 +258,45 @@ test('a reply goes to exactly the addresses shown, and carries nothing smuggled 
   expect(headers).toContain('\r\nIn-Reply-To: <m1@evil.example>\r\n')
   expect(headers).toContain('\r\nReferences: <r0@x.example> <m1@evil.example>\r\n')
   expect(headers.toLowerCase()).not.toContain('\r\nbcc:')
+})
+
+test('a message with cc, bcc and files is one multipart message, and no file name can add a header', async () => {
+  const name = 'a"\r\nBcc: x@evil.example\r\n.pdf'
+  await gmailbox.send(ME, {
+    to: 'maya@x.example', cc: 'jo@x.example', bcc: 'sam@x.example', subject: 'Plans', body: 'See attached.',
+    files: [
+      { name, type: 'application/pdf\r\nX-Evil: 1', data: new TextEncoder().encode('%PDF') },
+      { name: 'résumé.txt', type: 'text/plain', data: new TextEncoder().encode('cv') },
+    ],
+  })
+  const mail = uploaded.at(-1)!
+  expect(mail.path).toBe('/messages/send')
+  expect(mail.metadata).toEqual({})
+  const [head = '', ...rest] = mail.message.split('\r\n\r\n')
+  expect(head).toContain('\r\nTo: maya@x.example\r\nCc: jo@x.example\r\nBcc: sam@x.example\r\n')
+  const boundary = /boundary="([^"]+)"/.exec(head)?.[1]
+  expect(boundary).toStartWith('minimail-')
+  const body = rest.join('\r\n\r\n')
+  // Two files and the text: four boundaries, the last one closing.
+  expect(body.split(`--${boundary}`)).toHaveLength(5)
+  expect(body).toContain(`--${boundary}--`)
+  // Every header line of the message names a header it is allowed to: nothing was smuggled in.
+  const lines = mail.message.split('\r\n').filter((line) => /^[A-Za-z-]+:/.test(line))
+  expect(lines.filter((line) => /^(bcc|x-evil):/i.test(line))).toEqual(['Bcc: sam@x.example'])
+  expect(body).toContain('Content-Type: application/octet-stream; name="a_ Bcc: x@evil.example .pdf"')
+  expect(body).toContain(`filename*=UTF-8''r%C3%A9sum%C3%A9.txt`)
+  expect(Buffer.from(body.split('\r\n\r\n')[1]!.split('\r\n--')[0]!, 'base64').toString()).toBe('See attached.')
+})
+
+test('a reply with files goes to the same thread through the upload address', async () => {
+  await gmailbox.reply(ME, 'honest', 'Here it is.', displayedReplyTarget(find('honest')), [
+    { name: 'notes.txt', type: 'text/plain', data: new TextEncoder().encode('notes') },
+  ])
+  const mail = uploaded.at(-1)!
+  expect(mail.metadata).toEqual({ threadId: 'honest' })
+  expect(mail.message).toContain('\r\nTo: maya@x.example\r\n')
+  expect(mail.message).toContain('\r\nIn-Reply-To: <m6@x.example>\r\n')
+  expect(mail.message).toContain('filename="notes.txt"')
 })
 
 test('a reply address that cannot be read safely is refused', async () => {
@@ -497,7 +560,7 @@ test('the list shows the name alone; an open thread shows the address and the wa
   expect(row).toContain('src="/api/logo/shop.example"')
   // The last message of a thread is open and the ones before it are folded.
   const read = (messages: typeof thread.messages): string => renderToStaticMarkup(createElement(Reader, {
-    thread: { ...thread, messages }, accountLabel: 'Me',
+    thread: { ...thread, messages }, accountLabel: 'Me', signature: '',
     header: { current: 'inbox', unread: 0, onView: noop }, onAct: noop, onReply: async () => {},
   }))
   // Folded: the warning stays with the name.

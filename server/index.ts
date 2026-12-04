@@ -5,6 +5,7 @@
 import app from '../index.html'
 import { modelText } from '../shared/links'
 import {
+  MAX_SEND_BYTES,
   TAGS,
   type Account,
   type AppState,
@@ -14,13 +15,29 @@ import {
   type View,
 } from '../shared/types'
 import { claudeStatus, confirmJunk, draft, summarize, tagThreads, type TagInput } from './claude'
-import { DEMO, accountRows, aiRow, autoSpamEnabled, db, kv, tagMailEnabled, saveSummary, saveTag, toAccount } from './db'
+import {
+  DEMO,
+  accountRows,
+  aiRow,
+  autoSpamEnabled,
+  db,
+  forgetSignature,
+  kv,
+  saveSignature,
+  saveSummary,
+  saveTag,
+  signatureOf,
+  signed,
+  tagMailEnabled,
+  toAccount,
+} from './db'
 import { demoAccounts, demoMailbox } from './demo'
-import { gmailbox } from './gmail'
+import { gmailbox, PART_ID } from './gmail'
 import { logo } from './logos'
 import { finishSignIn, forget, googleClient, revoke, signInUrl } from './google'
-import { ReplyChanged, type Mailbox } from './mailbox'
+import { ReplyChanged, type FileToSend, type Mailbox } from './mailbox'
 import { CLIENT_SECRET, moveOldSecrets, secrets } from './secrets'
+import { cleanPlain, mediaType, recipients, savedName } from './text'
 
 const PORT = Number(process.env.PORT ?? 8787)
 const HOST = process.env.MINIMAIL_HOST ?? '127.0.0.1'
@@ -37,12 +54,23 @@ if (!LOOPBACK.has(HOST) && process.env.MINIMAIL_ALLOW_NETWORK !== '1') {
 }
 
 const mailbox: Mailbox = DEMO ? demoMailbox : gmailbox
-const accounts = (): Account[] => (DEMO ? [...demoAccounts] : accountRows().map(toAccount))
+const accounts = (): Account[] =>
+  DEMO ? demoAccounts.map((account) => ({ ...account, signature: signatureOf(account.id) })) : accountRows().map(toAccount)
 
 moveOldSecrets()
 
 let authError: string | undefined
 let aiError: string | undefined
+
+/**
+ * The Mac app (desktop/main.ts) runs this server in its own process. Google
+ * will not sign in inside an app's web view, so the app sends the sign-in to
+ * the default browser and listens here to bring its own window back after it.
+ */
+const signInListeners = new Set<() => void>()
+export const onSignInFinished = (listener: () => void): void => {
+  signInListeners.add(listener)
+}
 
 // --- Requests ---------------------------------------------------------------
 
@@ -135,6 +163,28 @@ const threadId = (fields: Record<string, unknown>): string => {
 
 const MAIL_ID = /^[A-Za-z0-9_-]{1,64}$/
 
+const MAX_FILES = 50
+
+/**
+ * Files to attach, from the `files` field: a name, a type and the bytes in
+ * base64 for each. Names and types are made safe to put in a header, and the
+ * whole is held to what Gmail will send.
+ */
+const outgoingFiles = (fields: Record<string, unknown>): FileToSend[] => {
+  const value = fields.files ?? []
+  if (!Array.isArray(value) || value.length > MAX_FILES) throw new Refusal(`Attach at most ${MAX_FILES} files.`, 400)
+  let total = 0
+  return value.map((item: unknown): FileToSend => {
+    const file = (typeof item === 'object' && item !== null ? item : {}) as Record<string, unknown>
+    const data = text(file, 'data')
+    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(data)) throw new Refusal('A file did not arrive whole.', 400)
+    const bytes = new Uint8Array(Buffer.from(data, 'base64'))
+    total += bytes.length
+    if (total > MAX_SEND_BYTES) throw new Refusal('Files can add up to 25 MB at most.', 413)
+    return { name: savedName(text(file, 'name')), type: mediaType(text(file, 'type')), data: bytes }
+  })
+}
+
 // --- The original of a message ------------------------------------------------
 
 /**
@@ -178,6 +228,16 @@ const originalPage = (content: string, images: boolean, status = 200): Response 
       },
     },
   )
+
+/**
+ * A Content-Disposition that saves a file under its own name. The plain
+ * `filename` is for browsers that only read ASCII; `filename*` carries the
+ * real name, percent-encoded so nothing in it can end the header early.
+ */
+const downloadAs = (name: string): string => {
+  const ascii = name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_')
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)}`
+}
 
 const knownAccount = (id: string): string => {
   if (!accounts().some((account) => account.id === id)) throw new Refusal('Unknown account.', 400)
@@ -307,7 +367,7 @@ const state = async (): Promise<AppState> => {
   }
 }
 
-const server = Bun.serve({
+export const server = Bun.serve({
   hostname: HOST,
   port: PORT,
   development: process.env.NODE_ENV !== 'production',
@@ -380,6 +440,33 @@ const server = Bun.serve({
       },
     },
 
+    // One attachment, as a download. The file was written by a stranger and is
+    // served from Minimail's own address, so the browser must never show it as
+    // a page: a web page attachment shown here could call this API. It is always
+    // a download of unknown type, and the sandbox rule holds even if it is opened.
+    '/api/attachment': {
+      GET: api(async (_request, url) => {
+        const account = knownAccount(url.searchParams.get('account') ?? '')
+        const id = url.searchParams.get('id') ?? ''
+        const message = url.searchParams.get('message') ?? ''
+        const part = url.searchParams.get('part') ?? ''
+        if (!MAIL_ID.test(id) || !MAIL_ID.test(message) || !PART_ID.test(part)) throw new Refusal('Unknown attachment.', 400)
+        const file = await mailbox.attachment(account, id, message, part)
+        if (!file) throw new Refusal('This attachment could not be found.', 404)
+        // The cast only narrows the buffer type; the bytes are sent as they are.
+        return new Response(file.data as Uint8Array<ArrayBuffer>, {
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'Content-Disposition': downloadAs(file.name),
+            'Content-Security-Policy': "sandbox; default-src 'none'",
+            'X-Content-Type-Options': 'nosniff',
+            'Referrer-Policy': 'no-referrer',
+            'Cache-Control': 'no-store',
+          },
+        })
+      }),
+    },
+
     // A sender's logo, by site name. See logos.ts for when one is shown.
     '/api/logo/:site': {
       GET: api(async (_request, url) => {
@@ -410,10 +497,24 @@ const server = Bun.serve({
     '/api/send': {
       POST: api(async (request) => {
         const fields = await body(request)
-        await mailbox.send(knownAccount(text(fields, 'account')), {
-          to: text(fields, 'to'),
+        const account = knownAccount(text(fields, 'account'))
+        const optional = (name: string): string => (fields[name] === undefined ? '' : text(fields, name))
+        const field = (name: string, label: string): string => {
+          try {
+            return recipients(optional(name), label)
+          } catch (error) {
+            throw new Refusal(error instanceof Error ? error.message : String(error), 400)
+          }
+        }
+        const to = field('to', 'To')
+        if (to === '') throw new Refusal('Add someone to send this to.', 400)
+        await mailbox.send(account, {
+          to,
+          cc: field('cc', 'Cc'),
+          bcc: field('bcc', 'Bcc'),
           subject: text(fields, 'subject'),
-          body: text(fields, 'body'),
+          body: signed(account, text(fields, 'body')),
+          files: outgoingFiles(fields),
         })
         return json({ ok: true })
       }),
@@ -422,11 +523,13 @@ const server = Bun.serve({
     '/api/reply': {
       POST: api(async (request) => {
         const fields = await body(request)
+        const account = knownAccount(text(fields, 'account'))
         const thread = await mailbox.reply(
-          knownAccount(text(fields, 'account')),
+          account,
           threadId(fields),
-          text(fields, 'body'),
+          signed(account, text(fields, 'body')),
           { messageId: text(fields, 'messageId'), recipients: text(fields, 'recipients') },
+          outgoingFiles(fields),
         )
         return json(thread)
       }),
@@ -456,7 +559,20 @@ const server = Bun.serve({
         const account = knownAccount(text(fields, 'account'))
         const thread = await mailbox.thread(account, threadId(fields))
         if (!thread) throw new Refusal('Thread not found.', 404)
-        return json({ text: await draft(transcript(thread), text(fields, 'notes'), mailbox.ownerName(account)) })
+        // With a signature, the draft is not signed again by name.
+        const name = signatureOf(account) === '' ? mailbox.ownerName(account) : null
+        return json({ text: await draft(transcript(thread), text(fields, 'notes'), name) })
+      }),
+    },
+
+    '/api/accounts/signature': {
+      POST: api(async (request) => {
+        const fields = await body(request)
+        const id = knownAccount(text(fields, 'id'))
+        // Lines and words only: no control characters, nothing that could hide.
+        const signature = cleanPlain(text(fields, 'signature')).slice(0, 2000)
+        saveSignature(id, signature)
+        return json(await state())
       }),
     },
 
@@ -483,6 +599,7 @@ const server = Bun.serve({
           db.run('DELETE FROM accounts WHERE id = ?', [id])
           db.run('DELETE FROM threads WHERE account = ?', [id])
           db.run('DELETE FROM ai WHERE account = ?', [id])
+          forgetSignature(id)
         })()
         return json({ app: await state(), revoked, credentialsRemoved })
       }),
@@ -512,6 +629,16 @@ const server = Bun.serve({
           authError = undefined
         } catch (error) {
           authError = error instanceof Error ? error.message : String(error)
+        }
+        if (signInListeners.size > 0) {
+          for (const listener of signInListeners) listener()
+          // The browser tab only carried the sign-in; the result shows in the app.
+          return new Response(
+            '<!doctype html><meta charset="utf-8"><title>Minimail</title>' +
+              '<p style="font:15px/1.5 system-ui,sans-serif;margin:3em auto;max-width:28em">' +
+              'Back to Minimail: the result is shown in its settings. You can close this tab.</p>',
+            { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } },
+          )
         }
         return Response.redirect(`${url.origin}/#settings`, 302)
       }, true),

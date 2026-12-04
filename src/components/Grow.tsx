@@ -4,6 +4,8 @@ interface Props {
   readonly id?: string
   readonly value: string
   readonly placeholder: string
+  /** A name for the field when no visible label names it. */
+  readonly label?: string
   readonly disabled?: boolean
   readonly minRows?: number
   readonly onChange: (value: string) => void
@@ -11,7 +13,7 @@ interface Props {
 }
 
 /** A textarea with no chrome that grows to fit what is typed in it. */
-export const Grow = ({ id, value, placeholder, disabled, minRows = 1, onChange, onKeyDown }: Props) => {
+export const Grow = ({ id, value, placeholder, label, disabled, minRows = 1, onChange, onKeyDown }: Props) => {
   const element = useRef<HTMLTextAreaElement>(null)
 
   useLayoutEffect(() => {
@@ -29,6 +31,7 @@ export const Grow = ({ id, value, placeholder, disabled, minRows = 1, onChange, 
       rows={minRows}
       value={value}
       placeholder={placeholder}
+      aria-label={label}
       disabled={disabled}
       onChange={(event) => onChange(event.target.value)}
       onKeyDown={onKeyDown}
