@@ -216,6 +216,16 @@ export const Settings = ({ app, header, onApp }: Props) => {
     }
   }
   const change = async (values: SettingsChange) => onApp(await api.saveSettings(values))
+  const [connectError, setConnectError] = useState('')
+  /** Go to Google's sign-in. The server makes the address, which is good for one sign-in. */
+  const connect = async () => {
+    setConnectError('')
+    try {
+      location.assign((await api.signInUrl()).url)
+    } catch (error) {
+      setConnectError(errorText(error))
+    }
+  }
 
   return (
     <>
@@ -311,10 +321,11 @@ export const Settings = ({ app, header, onApp }: Props) => {
               {settings.googleReady ? (
                 <>
                   <p>
-                    <a className="strong" href="/api/auth/google">
+                    <button type="button" className="strong" onClick={() => void connect()}>
                       {accounts.length === 0 ? 'Connect a Gmail account' : 'Connect another Gmail account'}
-                    </a>
+                    </button>
                   </p>
+                  {connectError && <p className="problem">{connectError}</p>}
                   <p className="faint">
                     Google will say the app is not verified. That is expected, because the app is your own:
                     choose Advanced, then continue. If it says “Access blocked” instead, the app is neither

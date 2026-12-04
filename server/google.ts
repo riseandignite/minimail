@@ -98,6 +98,14 @@ const requestToken = async (fields: Record<string, string>): Promise<TokenRespon
   return json
 }
 
+/** True for a sign-in this server started and that has not come back yet. */
+export const signInStarted = (state: string): boolean => pending.has(state)
+
+/** Forget a sign-in that Google reports as refused. */
+export const cancelSignIn = (state: string): void => {
+  pending.delete(state)
+}
+
 /** Finish a sign-in: trade the code for tokens and save the account. Returns its email. */
 export const finishSignIn = async (state: string, code: string): Promise<string> => {
   const started = pending.get(state)

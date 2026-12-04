@@ -36,7 +36,8 @@ import { demoAccounts, demoMailbox } from './demo'
 import { gmailbox, PART_ID } from './gmail'
 import { logo } from './logos'
 import { agentKey, agentsEnabled, mcp, setAgentsEnabled } from './mcp'
-import { finishSignIn, forget, googleClient, revoke, signInUrl } from './google'
+import { cancelSignIn, finishSignIn, forget, googleClient, revoke, signInStarted, signInUrl } from './google'
+import { holdsKey, openTicket, originalPass, originalPassFits, redeem } from './lock'
 import { ReplyChanged, type FileToSend, type Mailbox } from './mailbox'
 import { CLIENT_SECRET, moveOldSecrets, secrets } from './secrets'
 import { cleanPlain, mediaType, recipients, savedName } from './text'
@@ -130,16 +131,31 @@ const ALLOWED_HOSTS = new Set([
  * on this computer (another port of localhost is "same-site", not same-origin).
  * Four checks keep them out: the Host header must be one we serve (stops DNS
  * rebinding); the browser must say the request comes from Minimail's own page
- * or from the address bar; an Origin header, when sent, must be our own; and
- * anything that changes state must be JSON (which browsers refuse to send to
- * another origin without permission).
+ * (not another page, and not the address bar: a link opened from another
+ * program arrives as the address bar, and so does wherever it redirects); an
+ * Origin header, when sent, must be our own; and anything that changes state
+ * must be JSON (which browsers refuse to send to another origin without
+ * permission).
+ *
+ * Programs that are not browsers send none of those headers, so a fifth check
+ * is for them: the request must carry the key (see lock.ts).
+ *
+ * `access` says who may ask: 'key' is the rule; 'page' is for the few things
+ * Minimail's own page needs before it has the key, or cannot send it with;
+ * 'anyone' is the one address Google sends the browser back to.
  */
-const check = (request: Request, allowCrossSite: boolean): void => {
+type Access = 'key' | 'page' | 'anyone'
+
+const LOCKED = IN_APP
+  ? 'Minimail is locked here. Close this window or tab, then click Minimail in the Dock to open it again.'
+  : 'Minimail is locked in this browser. Open the link it printed in the terminal when it started.'
+
+const check = (request: Request, access: Access): void => {
   const fullHost = request.headers.get('host') ?? ''
   if (!ALLOWED_HOSTS.has(fullHost.replace(/:\d+$/, ''))) throw new Refusal('Unknown host.', 403)
-  if (!allowCrossSite) {
+  if (access !== 'anyone') {
     const site = request.headers.get('sec-fetch-site')
-    if (site !== null && site !== 'same-origin' && site !== 'none') {
+    if (site !== null && site !== 'same-origin') {
       throw new Refusal('Requests from other pages are not allowed.', 403)
     }
     const origin = request.headers.get('origin')
@@ -147,22 +163,32 @@ const check = (request: Request, allowCrossSite: boolean): void => {
       throw new Refusal('Requests from other pages are not allowed.', 403)
     }
   }
+  if (access === 'key' && !holdsKey(request)) throw new Refusal(LOCKED, 401)
   // The type itself must be JSON, not merely mention it: a browser will send
   // "text/plain; x=application/json" to another origin without asking first.
   const type = (request.headers.get('content-type') ?? '').split(';')[0]?.trim().toLowerCase()
   if (request.method !== 'GET' && type !== 'application/json') throw new Refusal('Send JSON.', 415)
 }
 
+/**
+ * A thread as the interface gets it: with the pass its frame needs to show
+ * the original of a message (see lock.ts).
+ */
+const forPage = (thread: Thread): Thread => {
+  const pass = thread.messages.some((message) => message.html) ? originalPass(thread.account, thread.id) : undefined
+  return pass ? { ...thread, originalPass: pass } : thread
+}
+
 type Handler = (request: Request, url: URL) => Promise<Response> | Response
 
 const api =
-  (handler: Handler, allowCrossSite = false) =>
+  (handler: Handler, access: Access = 'key') =>
   async (request: Request): Promise<Response> => {
     try {
-      check(request, allowCrossSite)
+      check(request, access)
       return await handler(request, new URL(request.url))
     } catch (error) {
-      if (error instanceof ReplyChanged) return json({ error: error.message, thread: error.thread }, 409)
+      if (error instanceof ReplyChanged) return json({ error: error.message, thread: forPage(error.thread) }, 409)
       const message = error instanceof Error ? error.message : String(error)
       return json({ error: message }, error instanceof Refusal ? error.status : 500)
     }
@@ -221,14 +247,17 @@ const outgoingFiles = (fields: Record<string, unknown>): FileToSend[] => {
  * its sender laid it out, and that is a web page written by a stranger. These
  * rules are sent with it, so they hold wherever it is opened: no scripts, no
  * forms, no access to Minimail (it is treated as a foreign site), and no fonts
- * or styles from the network. Pictures load over https, as in any mail client.
+ * or styles from the network. Pictures the message carries inside itself are
+ * shown. Pictures kept elsewhere load, over https, only when `pictures` is
+ * asked for: fetching one tells the sender that, when and from where the
+ * message was opened.
  */
-const originalRules = (images: boolean): string =>
+const originalRules = (pictures: boolean): string =>
   [
     'sandbox allow-popups allow-popups-to-escape-sandbox',
     "default-src 'none'",
     "style-src 'unsafe-inline'",
-    `img-src data:${images ? ' https:' : ''}`,
+    `img-src data:${pictures ? ' https:' : ''}`,
     'font-src data:',
     "form-action 'none'",
     "frame-ancestors 'self'",
@@ -411,6 +440,15 @@ export const server = Bun.serve({
 
     '/api/state': { GET: api(async () => json(await state())) },
 
+    // The page trades the ticket from the link that opened it for the key (see lock.ts).
+    '/api/unlock': {
+      POST: api(async (request) => {
+        const key = redeem(text(await body(request), 'ticket'))
+        if (key === null) throw new Refusal('This link was used already, or is too old.', 403)
+        return json({ key })
+      }, 'page'),
+    },
+
     // For Claude Code, Codex and other agents on this Mac. See mcp.ts.
     '/mcp': mcp({ mailbox, accounts, knownHost: (host) => ALLOWED_HOSTS.has(host) }),
 
@@ -457,7 +495,7 @@ export const server = Bun.serve({
         if (view === 'inbox' && query === '') tagInBackground(threads)
 
         const list: ThreadList = {
-          threads,
+          threads: threads.map(forPage),
           unread: loaded.reduce((sum, each) => sum + each.unread, 0),
           ...(failed.length > 0 ? { problem: failed.join(' ') } : {}),
         }
@@ -465,20 +503,24 @@ export const server = Bun.serve({
       }),
     },
 
-    // One message as its sender laid it out, for the frame in the reader.
+    // One message as its sender laid it out, for the frame in the reader. A
+    // frame's address cannot carry the key, so it carries the thread's pass.
     '/api/original': {
       GET: async (request) => {
         const url = new URL(request.url)
         try {
-          check(request, false)
-          const account = knownAccount(url.searchParams.get('account') ?? '')
+          check(request, 'page')
           const id = url.searchParams.get('id') ?? ''
+          if (!originalPassFits(url.searchParams.get('pass') ?? '', url.searchParams.get('account') ?? '', id)) {
+            throw new Refusal(LOCKED, 401)
+          }
+          const account = knownAccount(url.searchParams.get('account') ?? '')
           const message = url.searchParams.get('message') ?? ''
           if (!MAIL_ID.test(id) || !MAIL_ID.test(message)) throw new Refusal('Unknown message.', 400)
           const html = await mailbox.original(account, id, message)
           if (html === null) return originalPage('<p>This message has no original layout to show.</p>', false, 404)
           // A page may carry its own rules in <meta> tags (refresh, encoding). Ours are the only ones.
-          return originalPage(html.replace(/<meta\b[^>]*>/gi, ''), true)
+          return originalPage(html.replace(/<meta\b[^>]*>/gi, ''), url.searchParams.get('pictures') === '1')
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
           return originalPage(`<p>The original could not be loaded. ${escapeHtml(message)}</p>`, false, error instanceof Refusal ? error.status : 500)
@@ -527,7 +569,8 @@ export const server = Bun.serve({
             'Cache-Control': 'private, max-age=604800',
           },
         })
-      }),
+        // A picture's address cannot carry the key, and a logo is public anyway.
+      }, 'page'),
     },
 
     '/api/threads/act': {
@@ -577,7 +620,7 @@ export const server = Bun.serve({
           { messageId: text(fields, 'messageId'), recipients: text(fields, 'recipients') },
           outgoingFiles(fields),
         )
-        return json(thread)
+        return json(forPage(thread))
       }),
     },
 
@@ -657,9 +700,10 @@ export const server = Bun.serve({
     '/api/auth/google': {
       // Google is asked to come back to 127.0.0.1 by number, as the rules for
       // desktop apps advise (RFC 8252): the name "localhost" can be made to
-      // point somewhere else, the number cannot.
+      // point somewhere else, the number cannot. The page asks for the address
+      // and goes there itself: a plain link to this route could not carry the key.
       GET: api((_request, url) =>
-        Response.redirect(signInUrl(LOOPBACK.has(url.hostname) ? `http://127.0.0.1${url.port ? `:${url.port}` : ''}` : url.origin), 302),
+        json({ url: signInUrl(LOOPBACK.has(url.hostname) ? `http://127.0.0.1${url.port ? `:${url.port}` : ''}` : url.origin) }),
       ),
     },
 
@@ -667,14 +711,27 @@ export const server = Bun.serve({
     // design. The random `state` value proves the sign-in was started by us.
     '/api/auth/google/callback': {
       GET: api(async (_request, url) => {
+        // Any page can send a browser here. Without the state of a sign-in that
+        // is under way, nothing changes: no error in Settings, no window brought
+        // forward.
+        const started = url.searchParams.get('state') ?? ''
+        if (!signInStarted(started)) {
+          return new Response(
+            '<!doctype html><meta charset="utf-8"><title>Minimail</title>' +
+              '<p style="font:15px/1.5 system-ui,sans-serif;margin:3em auto;max-width:28em">' +
+              'This sign-in is not under way any more. Start again from Minimail’s settings.</p>',
+            { status: 400, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } },
+          )
+        }
         try {
           // Anyone can open this address with any text in it, so only a plain
           // error code from Google is ever repeated on screen.
           const denied = url.searchParams.get('error')
           if (denied) {
+            cancelSignIn(started)
             throw new Error(`Google sign-in was cancelled${/^[a-z_]{1,40}$/.test(denied) ? ` (${denied})` : ''}.`)
           }
-          await finishSignIn(url.searchParams.get('state') ?? '', url.searchParams.get('code') ?? '')
+          await finishSignIn(started, url.searchParams.get('code') ?? '')
           authError = undefined
         } catch (error) {
           authError = error instanceof Error ? error.message : String(error)
@@ -691,9 +748,18 @@ export const server = Bun.serve({
           )
         }
         return Response.redirect(`${url.origin}/#settings`, 302)
-      }, true),
+      }, 'anyone'),
     },
   },
 })
 
-console.log(`Minimail is running at ${server.url}${DEMO ? ' (demo mail)' : ''}`)
+/** The Mac app asks for a ticket each time it opens Minimail in a window or a tab. */
+export { openTicket }
+
+// Started from a terminal, this link is how the browser gets the key. It works
+// once, and until then for as long as the server runs.
+const firstTicket = openTicket(365 * 24 * 60 * 60 * 1000)
+console.log(
+  `Minimail is running at ${server.url}` +
+    (firstTicket === null ? ' (demo mail)' : `\nOpen it with this link, which works once: ${server.url}#key=${firstTicket}`),
+)

@@ -160,6 +160,10 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
   // HTML messages are shown the way their sender laid them out, in place of the plain text.
   const [original, setOriginal] = useState(originalWanted)
   const showsOriginal = (message: Message): boolean => original && message.html === true
+  // Messages whose pictures were asked for. An original shows the pictures the
+  // message carries inside itself; ones kept on the sender's side load only on
+  // request, because fetching them tells the sender the message was opened.
+  const [pictures, setPictures] = useState<ReadonlySet<string>>(() => new Set())
 
   const toggleOriginal = () => {
     try {
@@ -229,6 +233,15 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
                 <Avatar name={message.from} logo={message.logo} />
                 <span className="name">{message.from}</span>
                 <span className="to">{senderLine(message, accountLabel)}</span>
+                {showsOriginal(message) && !pictures.has(message.id) && (
+                  <button
+                    type="button"
+                    title="Load pictures kept on the sender’s side. This tells the sender you opened the message."
+                    onClick={() => setPictures(new Set([...pictures, message.id]))}
+                  >
+                    Pictures
+                  </button>
+                )}
                 {message.html && (
                   <button type="button" aria-pressed={original} onClick={toggleOriginal}>
                     {original ? 'Text' : 'Original'}
@@ -244,7 +257,7 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
                   title={`Original message from ${message.from}`}
                   sandbox="allow-popups allow-popups-to-escape-sandbox"
                   referrerPolicy="no-referrer"
-                  src={api.originalUrl(thread.account, thread.id, message.id)}
+                  src={api.originalUrl(thread, message.id, pictures.has(message.id))}
                 />
               ) : (
                 <Body text={message.body} />

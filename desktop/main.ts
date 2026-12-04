@@ -5,6 +5,7 @@
 import { join } from 'node:path'
 import Electrobun, { ApplicationMenu, BrowserWindow, PATHS, Utils, type ApplicationMenuItemConfig } from 'electrobun/main'
 import type * as Server from '../server/index'
+import { cleanHref } from '../shared/links'
 import { keepLoginItemCurrent, setStartsAtLogin, startedAtLogin, startsAtLogin } from './loginItem'
 
 // The app keeps its own port so it can run beside `bun dev` (8787).
@@ -49,10 +50,27 @@ try {
 
 // --- Links -------------------------------------------------------------------
 
-/** Only web and mail links leave the app; a link in an email must not open apps or files. */
+/**
+ * Only web and mail links leave the app, under the same rules as a link in a
+ * message shown as text (cleanHref): nothing that opens apps or files, nothing
+ * on this computer, and a mailto: link keeps only its recipient, subject and
+ * body. The original of a message is the sender's own page, so its links meet
+ * those rules here, on their way out.
+ */
 const openOutside = (address: string): void => {
-  const url = URL.parse(address)
-  if (url && ['http:', 'https:', 'mailto:'].includes(url.protocol)) Utils.openExternal(url.href)
+  const clean = cleanHref(address)
+  if (clean) Utils.openExternal(clean)
+}
+
+/**
+ * Minimail's own address with a ticket for the key, for a window or tab that
+ * is about to open (see server/lock.ts). Demo mail needs no key.
+ *
+ *   ownAddress('/#settings')  ->  'http://127.0.0.1:8790/#settings&key=<ticket>'
+ */
+const ownAddress = (path = '/'): string => {
+  const ticket = started.openTicket()
+  return ticket === null ? ORIGIN + path : `${ORIGIN}${path}${path.includes('#') ? '&' : '#'}key=${ticket}`
 }
 
 const isOurs = (address: string): boolean => URL.parse(address)?.origin === ORIGIN
@@ -82,7 +100,7 @@ const showWindow = (path = '/'): BrowserWindow => {
 
   const window = new BrowserWindow({
     title: 'Minimail',
-    url: ORIGIN + path,
+    url: ownAddress(path),
     frame: { width: 1200, height: 800, x: 120, y: 80 },
     // Only Minimail's own pages load in the window. Native code checks these
     // rules before every navigation: deny everything, then allow our origin.
@@ -135,7 +153,7 @@ if (INSTALLED) {
 
 /** A tab in the default browser. The app still runs the server, so there is one writer to the mail. */
 const openInBrowser = (path = '/'): void => {
-  Utils.openExternal(ORIGIN + path)
+  Utils.openExternal(ownAddress(path))
 }
 
 /** Show Minimail where the user chose: the app's window, or the browser. */

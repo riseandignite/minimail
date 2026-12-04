@@ -17,6 +17,11 @@ this file is how to change it.
    on save). Prefer demo mail (`bun run demo`, preview config `minimail-demo`):
    invented mail in an in-memory database, nothing sent anywhere. Use real mail
    only when the bug needs it.
+   With real mail the API needs a key (`server/lock.ts`), so the plain address
+   shows "Minimail is locked". The server prints a link that works once, each
+   time it starts or reloads (`... /#key=<ticket>`): open that link, at the
+   host the preview uses. Demo mail has no key. Tests get the key the same way
+   (`tests/fixtures/unlock.ts`).
 2. **Real mail: the installed app must not be running.** The app and `bun dev`
    share `~/.minimail/minimail.db`, which is not set up for two writers. Ask the
    user to quit Minimail first, or quit it with

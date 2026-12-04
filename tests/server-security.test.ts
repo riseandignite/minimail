@@ -2,7 +2,9 @@ import { expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createHmac } from 'node:crypto'
 import { displayedReplyTarget, type AccountRemoval, type AppState, type Thread, type ThreadList } from '../shared/types'
+import { KEY_HEADER, printedTicket, redeem, unlock } from './fixtures/unlock'
 
 const owner = 'owner@example.test'
 
@@ -14,7 +16,14 @@ const until = async (ready: () => boolean) => {
   throw new Error('Timed out waiting for fixture')
 }
 
-const withServer = async (run: (dir: string, origin: string) => Promise<void>, extraEnv: Record<string, string> = {}) => {
+// The key of the server under test, sent with every `request`.
+let key = ''
+
+/** The pass a thread's frame shows with its address, as the server makes it (server/lock.ts). */
+const pass = (account: string, id: string): string =>
+  createHmac('sha256', key).update(JSON.stringify(['original', account, id])).digest('base64url')
+
+const withServer = async (run: (dir: string, origin: string, printed: string) => Promise<void>, extraEnv: Record<string, string> = {}) => {
   const dir = mkdtempSync(join(tmpdir(), 'minimail-routes-'))
   const cli = join(dir, 'fixture-cli')
   writeFileSync(cli, '#!' + process.execPath + '\n' + [
@@ -35,9 +44,11 @@ const withServer = async (run: (dir: string, origin: string) => Promise<void>, e
   })
   try {
     const { value } = await child.stdout.getReader().read()
-    const origin = new TextDecoder().decode(value).match(/http:\/\/127\.0\.0\.1:\d+/)?.[0]
+    const printed = new TextDecoder().decode(value)
+    const origin = printed.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0]
     if (!origin) throw new Error('Server failed to start: ' + await new Response(child.stderr).text())
-    await run(dir, origin)
+    key = await unlock(origin, printed)
+    await run(dir, origin, printed)
   } finally {
     writeFileSync(join(dir, 'release'), '')
     child.kill()
@@ -47,9 +58,57 @@ const withServer = async (run: (dir: string, origin: string) => Promise<void>, e
 }
 
 const request = (origin: string, path: string, body?: object, method = 'POST') =>
-  fetch(origin + '/api/' + path, body === undefined ? {} : {
-    method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  fetch(origin + '/api/' + path, body === undefined ? { headers: { [KEY_HEADER]: key } } : {
+    method, headers: { 'content-type': 'application/json', [KEY_HEADER]: key }, body: JSON.stringify(body),
   })
+
+test('the API answers only with the key, which the link that opens Minimail gives once', () => withServer(async (dir, origin, printed) => {
+  // What any other program or user of this computer can send: no key, or a guess.
+  for (const headers of [{}, { [KEY_HEADER]: 'x'.repeat(43) }] as Record<string, string>[]) {
+    expect((await fetch(origin + '/api/state', { headers })).status).toBe(401)
+    expect((await fetch(origin + '/api/threads', { headers })).status).toBe(401)
+    expect((await fetch(origin + '/api/attachment?' + new URLSearchParams({ account: owner, id: 't0', message: 't0-file', part: '1' }), { headers })).status).toBe(401)
+    const sent = await fetch(origin + '/api/send', {
+      method: 'POST', headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify({ account: owner, to: 'maya@example.test', subject: 'Hi', body: 'Hi' }),
+    })
+    expect(sent.status).toBe(401)
+  }
+  expect(existsSync(join(dir, 'sent'))).toBe(false)
+  // The original of a message needs the pass of its own thread.
+  for (const given of ['', pass(owner, 't1')]) {
+    const page = await fetch(origin + '/api/original?' + new URLSearchParams({ account: owner, id: 't0', message: 't0-page', pass: given }))
+    expect(page.status).toBe(401)
+    expect(await page.text()).not.toContain('Hello')
+  }
+
+  // The link worked once, for this test's own key. It does not work again, and never for another page.
+  expect((await redeem(origin, printedTicket(printed))).status).toBe(403)
+  expect((await redeem(origin, 'made-up')).status).toBe(403)
+  expect((await redeem(origin, printedTicket(printed), { 'sec-fetch-site': 'cross-site' })).status).toBe(403)
+
+  expect((await request(origin, 'state')).status).toBe(200)
+  // A link opened from another program arrives as an address-bar visit: refused, key or not.
+  expect((await fetch(origin + '/api/state', { headers: { [KEY_HEADER]: key, 'sec-fetch-site': 'none' } })).status).toBe(403)
+}))
+
+test('a sign-in callback that answers no sign-in changes nothing', () => withServer(async (_dir, origin) => {
+  const settings = async () => ((await (await request(origin, 'state')).json()) as AppState).settings
+  // Any page can send the browser to the callback.
+  for (const query of ['', '?error=access_denied', '?state=made-up&code=x']) {
+    const stray = await fetch(origin + '/api/auth/google/callback' + query, { headers: { 'sec-fetch-site': 'cross-site' }, redirect: 'manual' })
+    expect(stray.status).toBe(400)
+  }
+  expect((await settings()).authError).toBeUndefined()
+
+  // A sign-in started here, which Google reports as refused, is shown, once.
+  const { url } = await (await request(origin, 'auth/google')).json() as { url: string }
+  const state = new URL(url).searchParams.get('state') ?? ''
+  const callback = origin + '/api/auth/google/callback?' + new URLSearchParams({ error: 'access_denied', state })
+  expect((await fetch(callback, { redirect: 'manual' })).status).toBe(302)
+  expect((await settings()).authError).toBe('Google sign-in was cancelled (access_denied).')
+  expect((await fetch(callback, { redirect: 'manual' })).status).toBe(400)
+}))
 
 test('reply API returns the updated recipients without sending until reviewed', () => withServer(async (dir, origin) => {
   const listing: ThreadList = await (await request(origin, 'threads')).json()
@@ -112,8 +171,9 @@ for (const mode of ['ok', 'rejected', 'offline', 'locked']) {
 }
 
 test('the original of a message is served as a foreign page that can run nothing', () => withServer(async (_dir, origin) => {
-  const address = 'original?' + new URLSearchParams({ account: owner, id: 't0', message: 't0-page' })
-  const page = await request(origin, address)
+  const address = 'original?' + new URLSearchParams({ account: owner, id: 't0', message: 't0-page', pass: pass(owner, 't0') })
+  // A frame sends no key: the pass in its address is what lets it in.
+  const page = await fetch(origin + '/api/' + address)
   expect(page.status).toBe(200)
   expect(page.headers.get('content-type')).toStartWith('text/html')
   const rules = page.headers.get('content-security-policy') ?? ''
@@ -121,8 +181,10 @@ test('the original of a message is served as a foreign page that can run nothing
   expect(rules).not.toContain('allow-scripts')
   expect(rules).not.toContain('allow-same-origin')
   expect(rules).toContain("default-src 'none'")
-  // Pictures load over https only.
-  expect(rules).toContain('img-src data: https:;')
+  // Pictures kept elsewhere stay unfetched until asked for, and then load over https only.
+  expect(rules).toContain('img-src data:;')
+  const withPictures = await fetch(origin + '/api/' + address + '&pictures=1')
+  expect(withPictures.headers.get('content-security-policy')).toContain('img-src data: https:;')
   expect(page.headers.get('referrer-policy')).toBe('no-referrer')
   const html = await page.text()
   expect(html).toContain('<p>Hello</p>')
@@ -135,8 +197,8 @@ test('the original of a message is served as a foreign page that can run nothing
   expect(foreign.headers.get('content-security-policy')).toStartWith('sandbox')
   expect(await foreign.text()).not.toContain('Hello')
 
-  expect((await request(origin, 'original?' + new URLSearchParams({ account: 'x@example.test', id: 't0', message: 't0-page' }))).status).toBe(400)
-  expect((await request(origin, 'original?' + new URLSearchParams({ account: owner, id: 't0', message: '../t0' }))).status).toBe(400)
+  expect((await request(origin, 'original?' + new URLSearchParams({ account: 'x@example.test', id: 't0', message: 't0-page', pass: pass('x@example.test', 't0') }))).status).toBe(400)
+  expect((await request(origin, 'original?' + new URLSearchParams({ account: owner, id: 't0', message: '../t0', pass: pass(owner, 't0') }))).status).toBe(400)
 }))
 
 test('an attachment is only ever a download, never a page of Minimail', () => withServer(async (_dir, origin) => {

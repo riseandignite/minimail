@@ -74,6 +74,8 @@ export interface Thread {
   readonly inSpam: boolean
   /** What kind of mail the AI thinks this is, e.g. "Receipt". One of TAGS. */
   readonly tag?: string
+  /** Lets the reader's frame ask for the original of this thread's messages (server/lock.ts). */
+  readonly originalPass?: string
   readonly messages: readonly Message[]
 }
 

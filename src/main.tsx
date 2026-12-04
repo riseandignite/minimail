@@ -1,6 +1,7 @@
 import '@fontsource-variable/instrument-sans'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { unlock } from './api'
 import { App } from './App'
 import './styles.css'
 
@@ -14,8 +15,22 @@ if (window.top !== window.self) {
   throw new Error('Minimail was opened inside a frame.')
 }
 
-createRoot(root).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-)
+// The link may also be opened in a tab that already shows Minimail, locked.
+// Then only the part after # changes and the page does not load again, so it
+// is loaded again here, now with the key. This listener is added before the
+// interface's own, which therefore never sees a ticket in the address.
+window.addEventListener('hashchange', () => {
+  void unlock().then((fresh) => {
+    if (fresh) location.reload()
+  })
+})
+
+// The link that opened this page may carry a ticket for the key; the first
+// request the interface makes already needs the key.
+void unlock().finally(() => {
+  createRoot(root).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  )
+})

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import type { AppState, OutgoingFile, Thread, ThreadAction, ThreadList as Listing, View } from '../shared/types'
-import { api, ChangedReply, errorText } from './api'
+import { api, ChangedReply, errorText, Locked } from './api'
 import { Compose } from './components/Compose'
 import { Header, type HeaderProps } from './components/Header'
 import { Help } from './components/Help'
@@ -122,8 +122,24 @@ export const App = () => {
 
   const setApp = useCallback((next: AppState) => dispatch({ type: 'app', app: next }), [])
 
+  // Set when the server refuses this browser for want of the key; says how to get in.
+  const [locked, setLocked] = useState<string | null>(null)
+  const loadApp = useCallback(
+    () =>
+      api.state().then(
+        (next) => {
+          setLocked(null)
+          setApp(next)
+        },
+        (error: unknown) => {
+          if (error instanceof Locked) setLocked(error.message)
+        },
+      ),
+    [setApp],
+  )
+
   useEffect(() => {
-    void api.state().then(setApp)
+    void loadApp()
     // Google sends the browser back to /#settings after a sign-in.
     if (location.hash === '#settings') {
       history.replaceState(null, '', location.pathname)
@@ -139,11 +155,11 @@ export const App = () => {
       history.replaceState(null, '', location.pathname)
       dispatch({ type: 'screen', screen: { kind: 'settings' } })
       window.scrollTo(0, 0)
-      void api.state().then(setApp)
+      void loadApp()
     }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
-  }, [setApp])
+  }, [loadApp])
 
   // Show a view from memory at once, then ask the server for the current one.
   useEffect(() => {
@@ -164,7 +180,7 @@ export const App = () => {
     const tick = () => {
       if (document.visibilityState !== 'visible') return
       void refresh()
-      void api.state().then(setApp)
+      void loadApp()
     }
     const timer = setInterval(tick, awaitingTags ? REFRESH_WHILE_TAGGING_MS : REFRESH_MS)
     window.addEventListener('focus', tick)
@@ -172,7 +188,7 @@ export const App = () => {
       clearInterval(timer)
       window.removeEventListener('focus', tick)
     }
-  }, [awaitingTags, refresh, setApp])
+  }, [awaitingTags, refresh, loadApp])
 
   useEffect(() => {
     if (!state.toast) return
@@ -366,6 +382,13 @@ export const App = () => {
   const mixed = state.account === 'all' && accounts.length > 1
   const emptyText = searching && query.trim() !== '' ? `No mail matches “${query.trim()}”.` : EMPTY[view]
 
+  if (locked) {
+    return (
+      <div className="page">
+        <p className="empty">{locked}</p>
+      </div>
+    )
+  }
   if (!app) return <div className="page" />
 
   return (

@@ -51,7 +51,8 @@ the app always runs the server; you choose where you look at it.
   to get the window back. window › minimail (⌘0) shows the window either way.
 - settings › mac app › start when you log in starts minimail quietly at login,
   with no window or tab, so a bookmark or pinned tab of http://127.0.0.1:8790
-  works after a restart. it is a launchd agent,
+  works after a restart, in a browser the app has opened minimail in before
+  (that is how the browser gets its key). it is a launchd agent,
   `~/Library/LaunchAgents/app.minimail.desktop.plist`, listed under login items
   in system settings. only the installed app (in an applications folder) offers
   it, so a build run from `build/` never takes over your login.
@@ -97,7 +98,9 @@ it.
 bun start
 ```
 
-open http://localhost:8787 for your real mail, without the app. if you have the
+open the link it prints for your real mail, without the app. the link works
+once and gives that browser the key to minimail; after that, plain
+http://127.0.0.1:8787 opens it (see security). if you have the
 app, use its browser mode instead (above), so one program writes your mail.
 `bun dev` is the way to work on minimail: it reloads as you edit.
 
@@ -187,12 +190,16 @@ you name, with its signature. no attachments yet.
 built for one person on their own computer.
 
 - mail opens as plain text. "original" shows the designed layout in a sandboxed
-  frame: no scripts, no forms, no outside fonts or styles.
+  frame: no scripts, no forms, no outside fonts or styles. pictures the sender
+  keeps on their own side stay unloaded until you press "pictures" on that
+  message, because fetching them tells the sender you opened it.
 - an open message shows the address as it was sent. "(not verified)" appears when
   gmail could not confirm the domain, only confirmed senders get a logo, and
   lookalike domains show as `xn--...`.
 - only web and mailto links work. a link whose words name one site while it goes
-  to another says so.
+  to another says so. links inside an "original" are the sender's own: the app
+  holds them to the same rules on their way to your browser, without the
+  warning.
 - invisible characters are removed before you or claude read the text.
 - attachments only ever download, under a name that cannot reach another folder
   or hide its real ending. they never open inside minimail, where a web page
@@ -205,9 +212,15 @@ built for one person on their own computer.
   framed (`check` in `server/index.ts`). `MINIMAIL_HOST` with
   `MINIMAIL_ALLOW_NETWORK=1` opens it to a network; do that only on one that is
   yours alone.
+- every request to the server needs a key, made once per install and kept with
+  the sign-in keys (`server/lock.ts`). the app hands it to each window or tab
+  it opens; from a terminal, the server prints a link that works once. without
+  it, other users of this computer and programs that cannot read your files
+  get nothing from the port. a browser that shows "minimail is locked" was not
+  opened that way yet. demo mail has no key.
 
-not covered yet: other programs on your computer can reach `localhost:8787` (8790
-for the app) and read the unencrypted database. the app is not signed or
+not covered yet: a program running as you can read the key, the keychain items
+and the unencrypted database, so it can read your mail. the app is not signed or
 notarized: build it yourself. on a stolen, unlocked mac, remove accounts in
 settings, or revoke at https://myaccount.google.com/permissions.
 
@@ -240,6 +253,7 @@ server/claude.ts    the one place a model is called, and how it is fenced in
 server/mcp.ts       agents' way in: the /mcp endpoint, its key and its tools
 server/text.ts      html email to plain text, and back to raw mail
 server/index.ts     routes, request checks, background tagging
+server/lock.ts      the key every request needs, and the links that hand it over
 src/store.ts        all interface state, one reducer
 src/components/     one file per screen
 src/styles.css      the whole look

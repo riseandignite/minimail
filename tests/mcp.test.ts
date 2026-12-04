@@ -6,8 +6,10 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AppState } from '../shared/types'
+import { KEY_HEADER, unlock } from './fixtures/unlock'
 
 const owner = 'owner@example.test'
+let apiKey = ''
 
 const withServer = async (run: (dir: string, origin: string) => Promise<void>) => {
   const dir = mkdtempSync(join(tmpdir(), 'minimail-mcp-'))
@@ -22,8 +24,11 @@ const withServer = async (run: (dir: string, origin: string) => Promise<void>) =
   })
   try {
     const { value } = await child.stdout.getReader().read()
-    const origin = new TextDecoder().decode(value).match(/http:\/\/127\.0\.0\.1:\d+/)?.[0]
+    const printed = new TextDecoder().decode(value)
+    const origin = printed.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0]
     if (!origin) throw new Error('Server failed to start: ' + await new Response(child.stderr).text())
+    // Settings are changed through Minimail's own API, which needs its key.
+    apiKey = await unlock(origin, printed)
     await run(dir, origin)
   } finally {
     child.kill()
@@ -34,7 +39,7 @@ const withServer = async (run: (dir: string, origin: string) => Promise<void>) =
 
 const settings = async (origin: string, change: object): Promise<AppState> =>
   (await fetch(origin + '/api/settings', {
-    method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(change),
+    method: 'PUT', headers: { 'content-type': 'application/json', [KEY_HEADER]: apiKey }, body: JSON.stringify(change),
   })).json() as Promise<AppState>
 
 let nextId = 1
