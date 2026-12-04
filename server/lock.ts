@@ -5,7 +5,7 @@ export const KEY_HEADER = 'x-minimail-key'
 
 const random = (bytes: number): string => Buffer.from(crypto.getRandomValues(new Uint8Array(bytes))).toString('base64url')
 
-let known: string | null = DEMO ? null : random(32)
+const known: string | null = DEMO ? null : random(32)
 
 export const apiKey = (): string | null => known
 
@@ -13,11 +13,6 @@ const same = (given: string, expected: string): boolean => {
   const a = Buffer.from(given)
   const b = Buffer.from(expected)
   return a.length === b.length && timingSafeEqual(a, b)
-}
-
-export const renewKey = (): string | null => {
-  if (DEMO) return null
-  return (known = random(32))
 }
 
 export const holdsKey = (request: Request): boolean => {

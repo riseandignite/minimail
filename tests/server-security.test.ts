@@ -244,20 +244,6 @@ test('a logo is fetched only with the pass for logos, and never for a name that 
   }
 }))
 
-test('a new key locks out the old one and every pass made with it', () => withServer(async (_dir, origin) => {
-  const old = key
-  const address = 'original?' + new URLSearchParams({ account: owner, id: 't0', message: 't0-page', pass: pass(owner, 't0') })
-  expect((await fetch(origin + '/api/' + address)).status).toBe(200)
-  expect((await fetch(origin + '/api/key/renew', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status).toBe(401)
-
-  const renewed = await (await request(origin, 'key/renew', {})).json() as { key: string }
-  expect(renewed.key).not.toBe(old)
-  expect((await request(origin, 'state')).status).toBe(401)
-  expect((await fetch(origin + '/api/' + address)).status).toBe(401)
-  key = renewed.key
-  expect((await request(origin, 'state')).status).toBe(200)
-}))
-
 test('a request is held to a size before it is read, most of all before the key is known', () => withServer(async (_dir, origin) => {
   const large = await fetch(origin + '/api/unlock', {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ticket: 'a'.repeat(2000) }),

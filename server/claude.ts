@@ -55,17 +55,7 @@ const cleanEnv = (): Record<string, string> =>
     ),
   )
 
-let version: string | undefined
-
-export const claudeStatus = async (): Promise<{ found: boolean; version?: string }> => {
-  if (DEMO) return { found: true }
-  if (!binary) return { found: false }
-  if (version === undefined) {
-    const child = Bun.spawn([binary, '--version'], { stdout: 'pipe', stderr: 'ignore', env: cleanEnv() })
-    version = (await new Response(child.stdout).text()).trim().split(' ')[0] ?? ''
-  }
-  return { found: true, version }
-}
+export const claudeStatus = async (): Promise<{ found: boolean }> => ({ found: DEMO || Boolean(binary) })
 
 interface CliResult {
   is_error?: boolean

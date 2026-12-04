@@ -172,35 +172,6 @@ const AgentSetup = ({ command }: { readonly command: { readonly command: string;
   </>
 )
 
-const LockOthers = ({ inApp }: { readonly inApp: boolean }) => {
-  const [note, setNote] = useState<{ readonly problem: boolean; readonly text: string } | null>(null)
-  const lock = async () => {
-    setNote(null)
-    try {
-      await api.renewKey()
-      setNote({ problem: false, text: 'Locked. Only this page holds the key now.' })
-    } catch (error) {
-      setNote({ problem: true, text: `Not locked: ${errorText(error)}` })
-    }
-  }
-  return (
-    <section>
-      <h2>Other browsers</h2>
-      <p className="faint">
-        Every browser and window you opened Minimail in keeps a key to it until Minimail quits, so it opens
-        again without asking. If one of them should not have it any more, lock them all: this page stays open,
-        and the others ask to be opened again {inApp ? 'from Minimail’s Dock icon' : 'with the link Minimail printed when it started'}.
-      </p>
-      <p>
-        <button type="button" onClick={() => void lock()}>
-          Lock other browsers
-        </button>
-      </p>
-      {note && <p className={note.problem ? 'problem' : undefined} role="status">{note.text}</p>}
-    </section>
-  )
-}
-
 const Switch = ({
   label,
   on,
@@ -259,8 +230,7 @@ export const Settings = ({ app, header, onApp }: Props) => {
             <p>Demo mail never goes to Claude: its summaries and drafts are stand-ins.</p>
           ) : settings.claude.found ? (
             <p>
-              Summaries and drafts send the conversation to Anthropic through the Claude CLI on this Mac
-              {settings.claude.version ? ` (version ${settings.claude.version})` : ''}.
+              Summaries and drafts send the conversation to Anthropic through the Claude CLI on this Mac.
             </p>
           ) : (
             <p className="problem">
@@ -366,8 +336,6 @@ export const Settings = ({ app, header, onApp }: Props) => {
             </>
           )}
         </section>
-
-        {!settings.demo && <LockOthers inApp={settings.openIn !== undefined} />}
 
         {settings.openIn && (
           <section>

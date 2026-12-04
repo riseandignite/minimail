@@ -115,12 +115,6 @@ export const api = {
     site === undefined
       ? undefined
       : `/api/logo/${site}${thread.logoPass ? `?${new URLSearchParams({ pass: thread.logoPass })}` : ''}`,
-  renewKey: async (): Promise<void> => {
-    const fresh = (await send<{ key: string | null }>('/api/key/renew', {})).key
-    if (fresh === null) return
-    key = fresh
-    storeKey(key)
-  },
   signInUrl: () => call<{ url: string }>('/api/auth/google'),
   saveAttachment: async (account: string, id: string, message: string, attachment: Attachment): Promise<void> => {
     const response = await fetch(`/api/attachment?${new URLSearchParams({ account, id, message, part: attachment.part })}`, withKey())

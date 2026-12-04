@@ -83,9 +83,6 @@ each message to minimail's own server through a unix socket in `~/.minimail`.
   minimail quits. the app hands it to each window or tab it opens; from a
   terminal, the server prints a link that works once. a browser that shows
   "minimail is locked" was not opened that way yet. demo mail has no key.
-- settings › other browsers › lock other browsers makes a new key. the page you
-  press it on keeps working; every other browser and window is locked until you
-  open minimail in it again.
 - in a browser, extensions allowed on every site can read your mail. the app's
   window runs no extensions.
 

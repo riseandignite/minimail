@@ -36,7 +36,7 @@ import { gmailbox, PART_ID } from './gmail'
 import { logo } from './logos'
 import { agentsEnabled, mcp, mcpMoved, setAgentsEnabled } from './mcp'
 import { cancelSignIn, finishSignIn, forget, googleClient, revoke, signInStarted, signInUrl } from './google'
-import { holdsKey, logoPass, logoPassFits, openTicket, originalPass, originalPassFits, redeem, renewKey } from './lock'
+import { holdsKey, logoPass, logoPassFits, openTicket, originalPass, originalPassFits, redeem } from './lock'
 import { ReplyChanged, type FileToSend, type Mailbox } from './mailbox'
 import { CLIENT_SECRET, moveOldSecrets, retireOldKeys, secrets } from './secrets'
 import { cleanPlain, mediaType, quoted, recipients, savedName, withoutMeta } from './text'
@@ -364,8 +364,6 @@ const listen = (hostname: string, port: number) => Bun.serve({
         return json({ key })
       }, 'page'),
     },
-
-    '/api/key/renew': { POST: api(() => json({ key: renewKey() })) },
 
     '/mcp': mcpMoved,
 

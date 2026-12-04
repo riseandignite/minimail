@@ -77,7 +77,7 @@ export type OpenIn = 'window' | 'browser'
 export interface Settings {
   readonly demo: boolean
   readonly googleReady: boolean
-  readonly claude: { readonly found: boolean; readonly version?: string }
+  readonly claude: { readonly found: boolean }
   readonly secretsIn: 'keychain' | 'file' | 'mixed'
   readonly tagMail: boolean
   readonly autoSpam: boolean
