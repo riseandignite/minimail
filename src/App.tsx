@@ -130,6 +130,19 @@ export const App = () => {
       history.pushState(null, '')
       dispatch({ type: 'screen', screen: { kind: 'settings' } })
     }
+    // The Mac app sends its open window to /#settings instead. Only the part
+    // after # changes, so the page does not reload: without this the new
+    // account would not show until the next reload.
+    const onHash = () => {
+      if (location.hash !== '#settings') return
+      // The jump already added a history entry; it becomes the settings screen's.
+      history.replaceState(null, '', location.pathname)
+      dispatch({ type: 'screen', screen: { kind: 'settings' } })
+      window.scrollTo(0, 0)
+      void api.state().then(setApp)
+    }
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
   }, [setApp])
 
   // Show a view from memory at once, then ask the server for the current one.

@@ -409,12 +409,28 @@ const cached = (account: string, id: string): { historyId: string; thread: Store
   return row ? { historyId: row.history_id, thread: JSON.parse(row.json) as StoredThread } : null
 }
 
+// Loads of one version of a thread that are still on their way. Lists for
+// different views, or a refresh while the first load is running, often want
+// the same thread, and each fetch counts against the account's Gmail limit.
+const loading = new Map<string, Promise<StoredThread>>()
+
 /** Load one thread, from the cache when Gmail says it has not changed. */
 const load = async (account: string, id: string, historyId?: string): Promise<StoredThread> => {
-  if (historyId !== undefined) {
-    const hit = cached(account, id)
-    if (hit?.historyId === historyId) return hit.thread
-  }
+  if (historyId === undefined) return fetchThread(account, id)
+  const hit = cached(account, id)
+  if (hit?.historyId === historyId) return hit.thread
+  // Only loads of a known version are shared: one without it (after a reply)
+  // must not get an answer that was asked for before the change.
+  const key = JSON.stringify([account, id, historyId])
+  const running = loading.get(key)
+  if (running) return running
+  const next = fetchThread(account, id, historyId).finally(() => loading.delete(key))
+  loading.set(key, next)
+  return next
+}
+
+/** Fetch one thread from Gmail and keep it in the cache. */
+const fetchThread = async (account: string, id: string, historyId?: string): Promise<StoredThread> => {
   let stored: StoredThread
   let revision = historyId ?? ''
   try {

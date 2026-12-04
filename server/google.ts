@@ -2,6 +2,7 @@
 //
 // Minimail signs in through the user's own desktop OAuth client.
 
+import { createPace } from './gmailPace'
 import { readMailJson } from './mailLimits'
 import { accountRow, db, kv, type AccountRow } from './db'
 import { CLIENT_SECRET, refreshTokenOf, secrets } from './secrets'
@@ -205,6 +206,9 @@ export const gmailUpload = async <T>(account: string, path: string, metadata: ob
   }, undefined, undefined, GMAIL_UPLOAD)
 }
 
+// Every Gmail call goes through this, so one account's calls share its limit.
+const pace = createPace()
+
 /**
  * Call the Gmail API as one account. `path` starts with a slash, e.g. '/threads'.
  * `limit` caps the answer's size in bytes; only attachments need more than the default.
@@ -224,8 +228,9 @@ export const gmail = async <T>(
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...init.headers },
     })
   }
-  let response = await call(await accessToken(account))
-  if (response.status === 401) response = await call(await accessToken(account, true))
+  const attempt = (force: boolean) => async () => call(await accessToken(account, force))
+  let response = await pace(account, attempt(false))
+  if (response.status === 401) response = await pace(account, attempt(true))
   if (!response.ok) {
     const detail = (await readMailJson(response, 64 * 1024).catch(() => null)) as { error?: { message?: string } } | null
     throw new Error(`Gmail said ${response.status}: ${detail?.error?.message ?? response.statusText}`)

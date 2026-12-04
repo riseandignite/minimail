@@ -134,6 +134,8 @@ const THREADS = [
 const modified: string[] = []
 const sent: { raw: string }[] = []
 const uploaded: { path: string; metadata: object; message: string }[] = []
+// Thread ids, each time a whole thread is asked of Gmail.
+const fetched: string[] = []
 
 mock.module('../server/google', () => ({
   gmailUpload: async (_account: string, path: string, metadata: object, message: Uint8Array) => {
@@ -161,6 +163,9 @@ mock.module('../server/google', () => ({
     }
     const found = THREADS.find((candidate) => candidate.id === id)
     if (!found) throw new Error('Gmail said 404')
+    fetched.push(id)
+    // Answer later, as Gmail does, so a second list can ask while the first waits.
+    await Bun.sleep(5)
     return found
   },
 }))
@@ -190,6 +195,15 @@ test('one unreadable thread does not hide the others', () => {
   expect(first('too-deep').partial).toBe(true)
   expect(list.threads).toHaveLength(THREADS.length)
   expect(list.problem).toBeUndefined()
+})
+
+test('two lists asking for the same thread at once fetch it from Gmail only once', async () => {
+  db.run("DELETE FROM threads WHERE account = ? AND id = 'honest'", [ME])
+  fetched.length = 0
+  const [one, two] = await Promise.all([gmailbox.list(ME, 'inbox', ''), gmailbox.list(ME, 'sent', '')])
+  expect(fetched).toEqual(['honest'])
+  expect(one.threads.find((thread) => thread.id === 'honest')?.subject).toBe('Lunch')
+  expect(two.threads.find((thread) => thread.id === 'honest')?.subject).toBe('Lunch')
 })
 
 test('the address shown is the one in the header, not one hidden in an encoded name', () => {
