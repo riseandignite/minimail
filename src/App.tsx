@@ -1,0 +1,373 @@
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
+import type { AppState, Thread, ThreadAction, ThreadList as Listing, View } from '../shared/types'
+import { api, errorText } from './api'
+import { Compose } from './components/Compose'
+import { Header, type HeaderProps } from './components/Header'
+import { Help } from './components/Help'
+import { Reader } from './components/Reader'
+import { Settings } from './components/Settings'
+import { ThreadList } from './components/ThreadList'
+import { initialState, listKey, reduce, type Screen } from './store'
+
+const EMPTY: Readonly<Record<View, string>> = {
+  inbox: 'Inbox is clear.',
+  spam: 'No spam.',
+  sent: 'Nothing sent yet.',
+}
+
+const REFRESH_MS = 30_000
+// While Claude is still tagging what is on screen, check back sooner.
+const REFRESH_WHILE_TAGGING_MS = 8_000
+const SEARCH_DELAY_MS = 250
+
+const isTyping = (target: EventTarget | null): boolean =>
+  target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
+
+export const App = () => {
+  const [state, dispatch] = useReducer(reduce, undefined, initialState)
+  // The row cursor only shows once the keyboard is in use, so it never
+  // appears on a phone or while pointing with a mouse.
+  const [keys, setKeys] = useState(false)
+  const [sending, setSending] = useState(false)
+  const listScroll = useRef(0)
+  const cache = useRef(new Map<string, Listing>())
+  // Async work reads the newest state through this, not a stale closure.
+  const latest = useRef(state)
+  latest.current = state
+
+  const { app, screen, view, query, list } = state
+  const accounts = app?.accounts ?? []
+  const searching = query !== null
+  const key = listKey(state)
+  const threads = list?.threads ?? []
+  const cursor = Math.min(state.cursor, Math.max(0, threads.length - 1))
+  const openThread = screen.kind === 'thread' ? screen.thread : undefined
+  const labelOf = (id: string): string => accounts.find((account) => account.id === id)?.label ?? id
+
+  // --- Loading --------------------------------------------------------------
+
+  const refresh = useCallback(async () => {
+    const asked = latest.current
+    if (!asked.app || asked.app.accounts.length === 0) return
+    const askedKey = listKey(asked)
+    let result: Listing
+    try {
+      result = await api.threads(asked.view, asked.account, asked.query?.trim() ?? '')
+      cache.current.set(askedKey, result)
+    } catch (error) {
+      const shown = latest.current.list
+      result = { threads: shown?.threads ?? [], unread: shown?.unread ?? 0, problem: errorText(error) }
+    }
+    // Ignore the answer if the user has moved to another view meanwhile.
+    if (listKey(latest.current) === askedKey) dispatch({ type: 'list', list: result })
+  }, [])
+
+  const setApp = useCallback((next: AppState) => dispatch({ type: 'app', app: next }), [])
+
+  useEffect(() => {
+    void api.state().then(setApp)
+    // Google sends the browser back to /#settings after a sign-in.
+    if (location.hash === '#settings') {
+      history.replaceState(null, '', location.pathname)
+      history.pushState(null, '')
+      dispatch({ type: 'screen', screen: { kind: 'settings' } })
+    }
+  }, [setApp])
+
+  // Show a view from memory at once, then ask the server for the current one.
+  useEffect(() => {
+    dispatch({ type: 'list', list: cache.current.get(key) ?? null })
+    const timer = setTimeout(() => void refresh(), key.endsWith('|') ? 0 : SEARCH_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [key, accounts.length, refresh])
+
+  const awaitingTags =
+    app?.settings.tagMail === true &&
+    app.settings.claude.found &&
+    !app.settings.aiError &&
+    view === 'inbox' &&
+    !searching &&
+    threads.some((thread) => !thread.tag)
+
+  useEffect(() => {
+    const tick = () => {
+      if (document.visibilityState !== 'visible') return
+      void refresh()
+      void api.state().then(setApp)
+    }
+    const timer = setInterval(tick, awaitingTags ? REFRESH_WHILE_TAGGING_MS : REFRESH_MS)
+    window.addEventListener('focus', tick)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('focus', tick)
+    }
+  }, [awaitingTags, refresh, setApp])
+
+  useEffect(() => {
+    if (!state.toast) return
+    const timer = setTimeout(() => dispatch({ type: 'toast', toast: null }), 6000)
+    return () => clearTimeout(timer)
+  }, [state.toast])
+
+  // --- Navigation -----------------------------------------------------------
+
+  // Screens other than the list sit on one browser history entry, so the
+  // browser's back button and the phone's back swipe return to the list.
+  const go = (next: Screen) => {
+    if (screen.kind === 'list') {
+      listScroll.current = window.scrollY
+      history.pushState(null, '')
+    }
+    dispatch({ type: 'screen', screen: next })
+    window.scrollTo(0, 0)
+  }
+  const back = () => history.back()
+
+  useEffect(() => {
+    const onPop = () => {
+      dispatch({ type: 'screen', screen: { kind: 'list' } })
+      requestAnimationFrame(() => window.scrollTo(0, listScroll.current))
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+
+  const selectView = (next: View) => {
+    if (screen.kind !== 'list') back()
+    dispatch({ type: 'view', view: next })
+  }
+
+  // --- Actions --------------------------------------------------------------
+
+  const act = async (thread: Thread, action: ThreadAction, done?: { text: string; undo: ThreadAction }) => {
+    dispatch({ type: 'acted', account: thread.account, id: thread.id, action })
+    if (done) {
+      dispatch({
+        type: 'toast',
+        toast: { text: done.text, undo: { account: thread.account, id: thread.id, action: done.undo } },
+      })
+    }
+    try {
+      await api.act(thread.account, thread.id, action)
+    } catch (error) {
+      dispatch({ type: 'toast', toast: { text: `That did not work: ${errorText(error)}` } })
+    }
+    void refresh()
+  }
+
+  const undo = async () => {
+    const step = state.toast?.undo
+    dispatch({ type: 'toast', toast: null })
+    if (!step) return
+    await api.act(step.account, step.id, step.action).catch(() => undefined)
+    void refresh()
+  }
+
+  const open = (thread: Thread) => {
+    go({ kind: 'thread', thread })
+    if (thread.unread) void act(thread, 'read')
+  }
+
+  /** The named actions a person takes on a thread, from a key or a word in the reader. */
+  const perform = (thread: Thread, action: ThreadAction) => {
+    if (screen.kind === 'thread') back()
+    if (action === 'archive') void act(thread, 'archive', { text: 'Archived', undo: 'inbox' })
+    else if (action === 'spam') void act(thread, 'spam', { text: 'Moved to Spam', undo: 'inbox' })
+    else if (action === 'inbox') {
+      void act(thread, 'inbox', { text: 'Moved to inbox', undo: thread.inSpam ? 'spam' : 'archive' })
+    } else void act(thread, action)
+  }
+
+  const sendDraft = async () => {
+    setSending(true)
+    try {
+      const { account, to, subject, body } = state.draft
+      await api.send(account, to.trim(), subject.trim(), body)
+      dispatch({ type: 'draft', draft: { account, to: '', subject: '', body: '' } })
+      dispatch({ type: 'toast', toast: { text: 'Sent' } })
+      back()
+      void refresh()
+    } catch (error) {
+      dispatch({ type: 'toast', toast: { text: `Not sent: ${errorText(error)}` } })
+    }
+    setSending(false)
+  }
+
+  const sendReply = async (thread: Thread, body: string) => {
+    const updated = await api.reply(thread.account, thread.id, body)
+    dispatch({ type: 'screen', screen: { kind: 'thread', thread: updated } })
+    dispatch({ type: 'toast', toast: { text: 'Sent' } })
+    void refresh()
+  }
+
+  // --- Keyboard -------------------------------------------------------------
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        if (isTyping(event.target)) (event.target as HTMLElement).blur()
+        if (searching) dispatch({ type: 'query', query: null })
+        else if (screen.kind !== 'list') back()
+        return
+      }
+      if (isTyping(event.target) || event.metaKey || event.ctrlKey || event.altKey) return
+
+      const target = openThread ?? (screen.kind === 'list' ? threads[cursor] : undefined)
+      const handlers: Record<string, () => void> = {
+        j: () => dispatch({ type: 'cursor', delta: 1, max: threads.length - 1 }),
+        k: () => dispatch({ type: 'cursor', delta: -1, max: threads.length - 1 }),
+        Enter: () => screen.kind === 'list' && target && open(target),
+        e: () => target?.inInbox && perform(target, 'archive'),
+        '!': () => target && !target.inSpam && perform(target, 'spam'),
+        u: () => target && perform(target, screen.kind === 'list' && target.unread ? 'read' : 'unread'),
+        r: () => document.getElementById('reply')?.focus(),
+        c: () => go({ kind: 'compose' }),
+        '/': () => {
+          if (screen.kind !== 'list') back()
+          dispatch({ type: 'query', query: '' })
+        },
+        '?': () => go({ kind: 'help' }),
+        '1': () => selectView('inbox'),
+        '2': () => selectView('spam'),
+        '3': () => selectView('sent'),
+      }
+      const handler = handlers[event.key]
+      if (!handler) return
+      event.preventDefault()
+      setKeys(true)
+      handler()
+    }
+    const onPointer = () => setKeys(false)
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('pointerdown', onPointer)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('pointerdown', onPointer)
+    }
+  })
+
+  // --- Screens --------------------------------------------------------------
+
+  const header: HeaderProps = {
+    current: (screen.kind === 'list' || screen.kind === 'thread') && !searching ? view : null,
+    unread: list?.unread ?? 0,
+    onView: selectView,
+  }
+
+  const mixed = state.account === 'all' && accounts.length > 1
+  const emptyText = searching && query.trim() !== '' ? `No mail matches “${query.trim()}”.` : EMPTY[view]
+
+  if (!app) return <div className="page" />
+
+  return (
+    <div className="page" data-keys={keys}>
+      {screen.kind === 'list' && (
+        <>
+          <Header
+            {...header}
+            tools={[
+              {
+                label: searching ? 'Close search' : 'Search',
+                onSelect: () => dispatch({ type: 'query', query: searching ? null : '' }),
+              },
+              { label: 'Write', onSelect: () => go({ kind: 'compose' }) },
+              { label: 'Settings', onSelect: () => go({ kind: 'settings' }) },
+            ]}
+          />
+          {(searching || accounts.length > 1) && (
+            <div className="sub">
+              {searching ? (
+                <input
+                  autoFocus
+                  className="search"
+                  type="search"
+                  placeholder="Search all mail"
+                  aria-label="Search all mail"
+                  value={query}
+                  onChange={(event) => dispatch({ type: 'query', query: event.target.value })}
+                />
+              ) : (
+                [{ id: 'all', label: 'All' }, ...accounts].map(({ id, label }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={state.account === id}
+                    onClick={() => dispatch({ type: 'account', account: id })}
+                  >
+                    {label}
+                  </button>
+                ))
+              )}
+            </div>
+          )}
+
+          {accounts.length === 0 ? (
+            <p className="empty">
+              No mail accounts yet.{' '}
+              <button type="button" className="link" onClick={() => go({ kind: 'settings' })}>
+                Connect Gmail
+              </button>
+            </p>
+          ) : (
+            <>
+              {list?.problem && <p className="problem">{list.problem}</p>}
+              {list === null ? (
+                <p className="empty">Loading</p>
+              ) : threads.length === 0 ? (
+                !list.problem && <p className="empty">{emptyText}</p>
+              ) : (
+                <ThreadList
+                  threads={threads}
+                  cursor={cursor}
+                  accountLabels={mixed ? new Map(accounts.map((account) => [account.id, account.label])) : null}
+                  onOpen={open}
+                />
+              )}
+            </>
+          )}
+        </>
+      )}
+
+      {screen.kind === 'thread' && openThread && (
+        <Reader
+          key={`${openThread.account}:${openThread.id}`}
+          thread={openThread}
+          accountLabel={labelOf(openThread.account)}
+          header={header}
+          onAct={(action) => perform(openThread, action)}
+          onReply={(body) => sendReply(openThread, body)}
+        />
+      )}
+
+      {screen.kind === 'compose' && (
+        <Compose
+          draft={state.draft}
+          accounts={accounts}
+          sending={sending}
+          header={header}
+          onChange={(draft) => dispatch({ type: 'draft', draft })}
+          onSend={() => void sendDraft()}
+          onDiscard={() => {
+            dispatch({ type: 'draft', draft: { ...state.draft, to: '', subject: '', body: '' } })
+            back()
+          }}
+        />
+      )}
+
+      {screen.kind === 'settings' && <Settings app={app} header={header} onApp={setApp} />}
+
+      {screen.kind === 'help' && <Help header={header} />}
+
+      {state.toast && (
+        <p className="toast" role="status">
+          {state.toast.text}
+          {state.toast.undo && (
+            <button type="button" onClick={() => void undo()}>
+              Undo
+            </button>
+          )}
+        </p>
+      )}
+    </div>
+  )
+}

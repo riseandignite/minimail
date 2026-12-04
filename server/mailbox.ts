@@ -1,0 +1,22 @@
+// What the rest of the server needs from a mail source. Gmail implements it
+// for real accounts (gmail.ts); demo.ts implements it with invented mail.
+
+import type { Thread, ThreadAction, ThreadList, View } from '../shared/types'
+
+export interface NewMail {
+  readonly to: string
+  readonly subject: string
+  readonly body: string
+}
+
+export interface Mailbox {
+  /** Threads for one account in one view, or matching a search when `query` is set. */
+  list(account: string, view: View, query: string): Promise<ThreadList>
+  thread(account: string, id: string): Promise<Thread | null>
+  act(account: string, id: string, action: ThreadAction): Promise<void>
+  send(account: string, mail: NewMail): Promise<void>
+  /** Reply to the last person in the thread. Returns the thread with the reply added. */
+  reply(account: string, id: string, body: string): Promise<Thread>
+  /** The account owner's first name, when it can be worked out, for signing drafts. */
+  ownerName(account: string): string | null
+}

@@ -1,0 +1,376 @@
+// The Minimail server: serves the interface and a small JSON API under /api.
+// It listens on this computer only. There is no login, so anyone who can reach
+// the port can read and send mail: see "Security" in the README.
+
+import app from '../index.html'
+import { plainText } from '../shared/links'
+import {
+  TAGS,
+  type Account,
+  type AppState,
+  type Thread,
+  type ThreadAction,
+  type ThreadList,
+  type View,
+} from '../shared/types'
+import { claudeStatus, confirmJunk, draft, summarize, tagThreads, type TagInput } from './claude'
+import { DEMO, accountRows, aiRow, db, kv, saveSummary, saveTag, toAccount } from './db'
+import { demoAccounts, demoMailbox } from './demo'
+import { gmailbox } from './gmail'
+import { finishSignIn, googleClient, revoke, signInUrl } from './google'
+import type { Mailbox } from './mailbox'
+
+const PORT = Number(process.env.PORT ?? 8787)
+const HOST = process.env.MINIMAIL_HOST ?? '127.0.0.1'
+
+// Minimail has no login. On any address but this computer's own, everyone on
+// the network could read and send your mail, so that takes a second, explicit switch.
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1'])
+if (!LOOPBACK.has(HOST) && process.env.MINIMAIL_ALLOW_NETWORK !== '1') {
+  console.error(
+    `Minimail will not listen on ${HOST}: it has no login, so anyone who can reach that address could read and send your mail.\n` +
+      'If the network is private to you (for example a VPN between your own devices), set MINIMAIL_ALLOW_NETWORK=1 as well.',
+  )
+  process.exit(1)
+}
+
+const mailbox: Mailbox = DEMO ? demoMailbox : gmailbox
+const accounts = (): Account[] => (DEMO ? [...demoAccounts] : accountRows().map(toAccount))
+
+let authError: string | undefined
+let aiError: string | undefined
+
+// --- Requests ---------------------------------------------------------------
+
+class Refusal extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message)
+  }
+}
+
+const json = (body: unknown, status = 200): Response => Response.json(body, { status })
+
+const ALLOWED_HOSTS = new Set([
+  'localhost',
+  '127.0.0.1',
+  '[::1]',
+  ...(process.env.MINIMAIL_HOSTS?.split(',').map((host) => host.trim()) ?? []),
+])
+
+/**
+ * Other pages open in the same browser must not be able to read mail from, or
+ * send mail through, this server. That includes pages served by other programs
+ * on this computer (another port of localhost is "same-site", not same-origin).
+ * Four checks keep them out: the Host header must be one we serve (stops DNS
+ * rebinding); the browser must say the request comes from Minimail's own page
+ * or from the address bar; an Origin header, when sent, must be our own; and
+ * anything that changes state must be JSON (which browsers refuse to send to
+ * another origin without permission).
+ */
+const check = (request: Request, allowCrossSite: boolean): void => {
+  const fullHost = request.headers.get('host') ?? ''
+  if (!ALLOWED_HOSTS.has(fullHost.replace(/:\d+$/, ''))) throw new Refusal('Unknown host.', 403)
+  if (!allowCrossSite) {
+    const site = request.headers.get('sec-fetch-site')
+    if (site !== null && site !== 'same-origin' && site !== 'none') {
+      throw new Refusal('Requests from other pages are not allowed.', 403)
+    }
+    const origin = request.headers.get('origin')
+    if (origin !== null && URL.parse(origin)?.host !== fullHost) {
+      throw new Refusal('Requests from other pages are not allowed.', 403)
+    }
+  }
+  if (request.method !== 'GET' && !(request.headers.get('content-type') ?? '').includes('application/json')) {
+    throw new Refusal('Send JSON.', 415)
+  }
+}
+
+type Handler = (request: Request, url: URL) => Promise<Response> | Response
+
+const api =
+  (handler: Handler, allowCrossSite = false) =>
+  async (request: Request): Promise<Response> => {
+    try {
+      check(request, allowCrossSite)
+      return await handler(request, new URL(request.url))
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      return json({ error: message }, error instanceof Refusal ? error.status : 500)
+    }
+  }
+
+const body = async (request: Request): Promise<Record<string, unknown>> => {
+  const parsed: unknown = await request.json()
+  if (typeof parsed !== 'object' || parsed === null) throw new Refusal('Expected a JSON object.', 400)
+  return parsed as Record<string, unknown>
+}
+
+const text = (fields: Record<string, unknown>, name: string): string => {
+  const value = fields[name]
+  if (typeof value !== 'string') throw new Refusal(`Missing "${name}".`, 400)
+  return value
+}
+
+/**
+ * Thread ids are placed in Gmail API addresses, so they must look like ids:
+ * "../messages/abc/trash?" would otherwise reach a different Gmail endpoint.
+ */
+const threadId = (fields: Record<string, unknown>): string => {
+  const id = text(fields, 'id')
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new Refusal('Unknown thread.', 400)
+  return id
+}
+
+const knownAccount = (id: string): string => {
+  if (!accounts().some((account) => account.id === id)) throw new Refusal('Unknown account.', 400)
+  return id
+}
+
+// --- AI ---------------------------------------------------------------------
+
+/** A thread as plain text, for the model to read. */
+const transcript = (thread: Thread): string =>
+  [
+    `Subject: ${thread.subject}`,
+    ...thread.messages.map(
+      (message) => `From: ${message.from}\nDate: ${new Date(message.at).toISOString()}\n\n${plainText(message.body)}`,
+    ),
+  ].join('\n\n---\n\n')
+
+const BATCH = 10
+const RETRY_AFTER_MS = 5 * 60 * 1000
+const tagging = new Set<string>()
+let pausedUntil = 0
+
+/**
+ * Ask Claude to tag inbox threads that have no tag yet. Runs in the
+ * background; the interface picks the tags up the next time it refreshes.
+ */
+const tagInBackground = (threads: readonly Thread[]): void => {
+  if (!kv.flag('tag_mail', true) || Date.now() < pausedUntil) return
+  const key = (thread: Thread): string => `${thread.account}:${thread.id}`
+  const todo = threads.filter((thread) => thread.inInbox && !thread.tag && !tagging.has(key(thread)))
+  for (let start = 0; start < todo.length; start += BATCH) {
+    const batch = todo.slice(start, start + BATCH)
+    batch.forEach((thread) => tagging.add(key(thread)))
+    void (async () => {
+      try {
+        if (!(await claudeStatus()).found) return
+        const items = batch.map(
+          (thread, index): TagInput => ({
+            // Short ids are cheaper and harder for the model to mangle.
+            id: String(index),
+            from: thread.who,
+            subject: thread.subject,
+            text: plainText(thread.messages[thread.messages.length - 1]?.body ?? '').slice(0, 1200),
+          }),
+        )
+        const results = await tagThreads(TAGS, items)
+        aiError = undefined
+        for (const result of results) {
+          const index = Number(result.id)
+          const thread = batch[index]
+          const item = items[index]
+          if (!thread || !item) continue
+          saveTag(thread.account, thread.id, result.tag, result.junk)
+          // Only ever auto-file mail you have not opened yet. The batch verdict is
+          // not enough to move mail: one message in a batch could be written to
+          // talk the model into calling another one junk. So each candidate is
+          // judged again on its own, where no other message can speak.
+          if (result.junk && thread.unread && kv.flag('auto_spam', false) && (await confirmJunk(item))) {
+            await mailbox.act(thread.account, thread.id, 'spam')
+          }
+        }
+      } catch (error) {
+        aiError = error instanceof Error ? error.message : String(error)
+        pausedUntil = Date.now() + RETRY_AFTER_MS
+      } finally {
+        batch.forEach((thread) => tagging.delete(key(thread)))
+      }
+    })()
+  }
+}
+
+// --- Routes -----------------------------------------------------------------
+
+const VIEWS: readonly View[] = ['inbox', 'spam', 'sent']
+const ACTIONS: readonly ThreadAction[] = ['archive', 'spam', 'inbox', 'read', 'unread']
+
+const lastAt = (thread: Thread): number => thread.messages[thread.messages.length - 1]?.at ?? 0
+
+const state = async (): Promise<AppState> => ({
+  accounts: accounts(),
+  settings: {
+    demo: DEMO,
+    googleReady: googleClient() !== null,
+    claude: await claudeStatus(),
+    tagMail: kv.flag('tag_mail', true),
+    autoSpam: kv.flag('auto_spam', false),
+    ...(authError ? { authError } : {}),
+    ...(aiError ? { aiError } : {}),
+  },
+})
+
+const server = Bun.serve({
+  hostname: HOST,
+  port: PORT,
+  development: process.env.NODE_ENV !== 'production',
+  routes: {
+    '/': app,
+
+    '/api/state': { GET: api(async () => json(await state())) },
+
+    '/api/settings': {
+      PUT: api(async (request) => {
+        const fields = await body(request)
+        if (typeof fields.tagMail === 'boolean') kv.set('tag_mail', fields.tagMail ? '1' : '0')
+        if (typeof fields.autoSpam === 'boolean') kv.set('auto_spam', fields.autoSpam ? '1' : '0')
+        if (typeof fields.googleClientId === 'string' && typeof fields.googleClientSecret === 'string') {
+          kv.set('google_client_id', fields.googleClientId.trim())
+          kv.set('google_client_secret', fields.googleClientSecret.trim())
+        }
+        return json(await state())
+      }),
+    },
+
+    '/api/threads': {
+      GET: api(async (_request, url) => {
+        const view = VIEWS.find((candidate) => candidate === url.searchParams.get('view')) ?? 'inbox'
+        const filter = url.searchParams.get('account') ?? 'all'
+        const query = (url.searchParams.get('q') ?? '').trim()
+        const wanted = accounts().filter((account) => filter === 'all' || account.id === filter)
+        const results = await Promise.allSettled(wanted.map((account) => mailbox.list(account.id, view, query)))
+
+        const loaded = results.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []))
+        const failed = results.flatMap((result, index) =>
+          result.status === 'rejected'
+            ? [`${wanted[index]?.label}: ${result.reason instanceof Error ? result.reason.message : result.reason}`]
+            : [],
+        )
+        // A list can load and still report that some of its threads could not be read.
+        failed.push(...loaded.flatMap((list) => (list.problem ? [list.problem] : [])))
+        const threads = loaded.flatMap((list) => list.threads).toSorted((a, b) => lastAt(b) - lastAt(a))
+        if (view === 'inbox' && query === '') tagInBackground(threads)
+
+        const list: ThreadList = {
+          threads,
+          unread: loaded.reduce((sum, each) => sum + each.unread, 0),
+          ...(failed.length > 0 ? { problem: failed.join(' ') } : {}),
+        }
+        return json(list)
+      }),
+    },
+
+    '/api/threads/act': {
+      POST: api(async (request) => {
+        const fields = await body(request)
+        const action = ACTIONS.find((candidate) => candidate === fields.action)
+        if (!action) throw new Refusal('Unknown action.', 400)
+        await mailbox.act(knownAccount(text(fields, 'account')), threadId(fields), action)
+        return json({ ok: true })
+      }),
+    },
+
+    '/api/send': {
+      POST: api(async (request) => {
+        const fields = await body(request)
+        await mailbox.send(knownAccount(text(fields, 'account')), {
+          to: text(fields, 'to'),
+          subject: text(fields, 'subject'),
+          body: text(fields, 'body'),
+        })
+        return json({ ok: true })
+      }),
+    },
+
+    '/api/reply': {
+      POST: api(async (request) => {
+        const fields = await body(request)
+        const thread = await mailbox.reply(
+          knownAccount(text(fields, 'account')),
+          threadId(fields),
+          text(fields, 'body'),
+        )
+        return json(thread)
+      }),
+    },
+
+    '/api/ai/summary': {
+      POST: api(async (request) => {
+        const fields = await body(request)
+        const account = knownAccount(text(fields, 'account'))
+        const id = threadId(fields)
+        const thread = await mailbox.thread(account, id)
+        if (!thread) throw new Refusal('Thread not found.', 404)
+        // A summary is reused until another message arrives in the thread.
+        const stamp = `${thread.messages.length}:`
+        const saved = aiRow(account, id)?.summary
+        if (saved?.startsWith(stamp)) return json({ text: saved.slice(stamp.length) })
+        const summary = await summarize(transcript(thread))
+        saveSummary(account, id, stamp + summary)
+        return json({ text: summary })
+      }),
+    },
+
+    '/api/ai/draft': {
+      POST: api(async (request) => {
+        const fields = await body(request)
+        const account = knownAccount(text(fields, 'account'))
+        const thread = await mailbox.thread(account, threadId(fields))
+        if (!thread) throw new Refusal('Thread not found.', 404)
+        return json({ text: await draft(transcript(thread), text(fields, 'notes'), mailbox.ownerName(account)) })
+      }),
+    },
+
+    '/api/accounts/rename': {
+      POST: api(async (request) => {
+        const fields = await body(request)
+        const label = text(fields, 'label').trim().slice(0, 24)
+        if (label !== '') db.run('UPDATE accounts SET label = ? WHERE id = ?', [label, text(fields, 'id')])
+        return json(await state())
+      }),
+    },
+
+    '/api/accounts/remove': {
+      POST: api(async (request) => {
+        const id = text(await body(request), 'id')
+        // Ask Google to cancel the sign-in too, so the saved token stops working
+        // everywhere, not only here.
+        if (!DEMO) await revoke(id)
+        db.run('DELETE FROM accounts WHERE id = ?', [id])
+        db.run('DELETE FROM threads WHERE account = ?', [id])
+        db.run('DELETE FROM ai WHERE account = ?', [id])
+        return json(await state())
+      }),
+    },
+
+    '/api/auth/google': {
+      GET: api((_request, url) => Response.redirect(signInUrl(url.origin), 302)),
+    },
+
+    // Google sends the browser back here, so this one request is cross-site by
+    // design. The random `state` value proves the sign-in was started by us.
+    '/api/auth/google/callback': {
+      GET: api(async (_request, url) => {
+        try {
+          // Anyone can open this address with any text in it, so only a plain
+          // error code from Google is ever repeated on screen.
+          const denied = url.searchParams.get('error')
+          if (denied) {
+            throw new Error(`Google sign-in was cancelled${/^[a-z_]{1,40}$/.test(denied) ? ` (${denied})` : ''}.`)
+          }
+          await finishSignIn(url.searchParams.get('state') ?? '', url.searchParams.get('code') ?? '')
+          authError = undefined
+        } catch (error) {
+          authError = error instanceof Error ? error.message : String(error)
+        }
+        return Response.redirect(`${url.origin}/#settings`, 302)
+      }, true),
+    },
+  },
+})
+
+console.log(`Minimail is running at ${server.url}${DEMO ? ' (demo mail)' : ''}`)

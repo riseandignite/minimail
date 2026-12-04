@@ -1,0 +1,85 @@
+// Types shared by the server and the interface.
+
+export type View = 'inbox' | 'spam' | 'sent'
+
+export interface Account {
+  readonly id: string
+  readonly email: string
+  /** Short name shown in the interface, e.g. "Work". */
+  readonly label: string
+}
+
+export interface Message {
+  readonly id: string
+  /** The sender's name, as the sender wrote it. Anyone can claim any name. */
+  readonly from: string
+  /** The sender's address. Shown beside the name, which alone proves nothing. */
+  readonly address?: string
+  readonly mine: boolean
+  readonly at: number
+  /** Plain text. Links are embedded with the markers described in shared/links.ts. */
+  readonly body: string
+  readonly attachments: readonly string[]
+}
+
+export interface Thread {
+  readonly id: string
+  readonly account: string
+  readonly subject: string
+  /** The other person in the thread. */
+  readonly who: string
+  /** The address a reply will be sent to. A sender may point it away from their own. */
+  readonly replyTo?: string
+  readonly unread: boolean
+  readonly inInbox: boolean
+  readonly inSpam: boolean
+  /** What kind of mail the AI thinks this is, e.g. "Receipt". One of TAGS. */
+  readonly tag?: string
+  readonly messages: readonly Message[]
+}
+
+export interface ThreadList {
+  readonly threads: readonly Thread[]
+  /** Unread threads in the inbox, for the accounts being shown. */
+  readonly unread: number
+  /** Set when some accounts could not be reached. */
+  readonly problem?: string
+}
+
+export type ThreadAction = 'archive' | 'spam' | 'inbox' | 'read' | 'unread'
+
+export interface Settings {
+  /** True when the server is showing invented mail instead of Gmail. */
+  readonly demo: boolean
+  /** True once a Google OAuth client ID and secret are saved. */
+  readonly googleReady: boolean
+  readonly claude: { readonly found: boolean; readonly version?: string }
+  /** Ask Claude for a tag on each new inbox thread. */
+  readonly tagMail: boolean
+  /** Move threads Claude judges to be junk into Spam. */
+  readonly autoSpam: boolean
+  /** Set when the last Gmail sign-in failed. */
+  readonly authError?: string
+  /** Set when the last background call to Claude failed. */
+  readonly aiError?: string
+}
+
+export interface AppState {
+  readonly accounts: readonly Account[]
+  readonly settings: Settings
+}
+
+/** Given to mail a person wrote to you directly. The list leaves it unlabelled. */
+export const CONVERSATION = 'Conversation'
+
+export const TAGS = [
+  CONVERSATION,
+  'Receipt',
+  'Notification',
+  'Newsletter',
+  'Promotion',
+  'Cold outreach',
+  'Scam',
+] as const
+
+export type Tag = (typeof TAGS)[number]

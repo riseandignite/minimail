@@ -1,0 +1,719 @@
+/*
+  Minimail has no icons, lines, cards or shadows. Everything is one typeface in
+  black or white, and hierarchy comes from three strengths of the same ink.
+  The only colour is the text caret and selection.
+*/
+
+:root {
+  color-scheme: light dark;
+  --paper: #fff;
+  --ink: #000;
+  --soft: rgb(0 0 0 / 0.62);
+  --faint: rgb(0 0 0 / 0.42);
+  --tint: rgb(0 0 0 / 0.05);
+  --caret: #2b50ff;
+
+  /* Type scale. Phones override these at the bottom of the file. */
+  --text: 13px;
+  --small: 12px;
+  --nav: 15px;
+  --title: 17px;
+  --reading: 14px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #000;
+    --ink: #f4f4f4;
+    --soft: rgb(255 255 255 / 0.64);
+    --faint: rgb(255 255 255 / 0.42);
+    --tint: rgb(255 255 255 / 0.09);
+    --caret: #8098ff;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: 'Instrument Sans Variable', system-ui, sans-serif;
+  font-size: var(--text);
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  caret-color: var(--caret);
+}
+
+::selection {
+  background: color-mix(in srgb, var(--caret) 24%, transparent);
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  margin: 0;
+}
+
+button {
+  cursor: pointer;
+  text-align: left;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+input,
+textarea {
+  display: block;
+  width: 100%;
+  outline: 0;
+  resize: none;
+}
+
+::placeholder {
+  color: var(--faint);
+  opacity: 1;
+}
+
+a,
+.link {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--faint);
+  text-underline-offset: 3px;
+}
+
+p,
+ol,
+ul,
+h1,
+h2 {
+  margin: 0;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+
+input:focus-visible,
+textarea:focus-visible {
+  outline: 0;
+}
+
+.faint {
+  color: var(--faint);
+}
+
+.strong {
+  font-weight: 600;
+}
+
+.problem {
+  color: var(--soft);
+}
+
+/* Page */
+
+.page {
+  display: flex;
+  flex-direction: column;
+  max-width: 960px;
+  min-height: 100dvh;
+  margin: 0 auto;
+  padding: 30px 36px 80px;
+}
+
+/* Header */
+
+.top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.views {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+}
+
+.views button {
+  font-size: var(--nav);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--faint);
+}
+
+.views button[aria-current='page'] {
+  color: var(--ink);
+}
+
+.count {
+  margin-left: 5px;
+  font-size: var(--small);
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.tools {
+  display: flex;
+  gap: 20px;
+}
+
+.tools button,
+.reply-actions button,
+.settings button {
+  color: var(--soft);
+  white-space: nowrap;
+}
+
+.tools button.strong,
+.reply-actions button.strong,
+.settings button.strong {
+  color: var(--ink);
+}
+
+.reply-actions button:disabled,
+.settings button:disabled {
+  color: var(--faint);
+}
+
+.sub {
+  display: flex;
+  gap: 14px;
+  margin-top: 8px;
+  min-height: 18px;
+}
+
+.sub button {
+  color: var(--faint);
+}
+
+.sub button[aria-pressed='true'] {
+  color: var(--ink);
+}
+
+.search::-webkit-search-cancel-button {
+  display: none;
+}
+
+@media (hover: hover) {
+  .views button:not([aria-current='page']):hover,
+  .sub button:not([aria-pressed='true']):hover {
+    color: var(--soft);
+  }
+
+  .tools button:hover,
+  .reply-actions button:not(:disabled):hover,
+  .settings button:not(:disabled):hover,
+  .toast button:hover {
+    color: var(--ink);
+  }
+}
+
+/* Thread list */
+
+.list {
+  list-style: none;
+  margin: 22px 0 0;
+  padding: 0;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr) 92px 62px;
+  column-gap: 20px;
+  align-items: baseline;
+  width: calc(100% + 20px);
+  margin: 0 -10px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  color: var(--soft);
+}
+
+.with-accounts .row {
+  grid-template-columns: 168px minmax(0, 1fr) 92px 72px 62px;
+}
+
+.row.unread {
+  color: var(--ink);
+}
+
+.who,
+.line,
+.tag,
+.account {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.unread .who {
+  font-weight: 600;
+}
+
+.unread .subject {
+  font-weight: 500;
+}
+
+.replies {
+  margin-left: 5px;
+  font-size: var(--small);
+  font-weight: 400;
+  color: var(--faint);
+}
+
+.snippet {
+  margin-left: 8px;
+  color: var(--faint);
+}
+
+.unread .snippet {
+  color: var(--soft);
+}
+
+.tag,
+.account,
+.when {
+  font-size: var(--small);
+  color: var(--faint);
+}
+
+.when {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.unread .when {
+  color: var(--soft);
+}
+
+@media (hover: hover) {
+  .row:hover {
+    background: var(--tint);
+  }
+}
+
+[data-keys='true'] .row[aria-current='true'] {
+  background: var(--tint);
+}
+
+.row:focus-visible {
+  outline-offset: -2px;
+  border-radius: 7px;
+}
+
+.empty,
+.page > .problem {
+  margin-top: 22px;
+  color: var(--soft);
+}
+
+/* Reader */
+
+.thread,
+.compose,
+.keys,
+.settings {
+  max-width: 620px;
+  margin-top: 34px;
+}
+
+.thread h1 {
+  font-size: var(--title);
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+
+.summary {
+  margin-top: 10px;
+  font-size: var(--reading);
+  line-height: 1.55;
+  color: var(--soft);
+}
+
+.msg {
+  display: block;
+  width: 100%;
+  margin-top: 26px;
+}
+
+.msg-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+}
+
+.msg-head .name {
+  font-weight: 600;
+}
+
+.msg-head .to {
+  color: var(--faint);
+  /* Addresses wrap instead of being cut short: the end is the part that matters. */
+  overflow-wrap: anywhere;
+}
+
+.msg .when {
+  margin-left: auto;
+}
+
+.body {
+  margin-top: 8px;
+  font-size: var(--reading);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.attached {
+  margin-top: 10px;
+  color: var(--faint);
+}
+
+.msg.folded {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 16px;
+  color: var(--soft);
+}
+
+.msg.folded + .msg.folded {
+  margin-top: 7px;
+}
+
+.msg.folded .name {
+  flex: none;
+}
+
+.msg.folded .snippet {
+  flex: 1;
+  min-width: 0;
+  margin-left: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.reply {
+  margin-top: 26px;
+}
+
+.reply textarea {
+  margin-top: 8px;
+}
+
+.reply:not(:focus-within):not(.started) .name {
+  font-weight: 400;
+  color: var(--faint);
+}
+
+.reply textarea,
+.compose textarea {
+  font-size: var(--reading);
+  line-height: 1.6;
+}
+
+.reply-actions {
+  display: flex;
+  align-items: baseline;
+  gap: 18px;
+  margin-top: 12px;
+}
+
+/* Send and Draft stay out of sight until you start a reply. */
+.reply:not(:focus-within):not(.started) .reply-actions {
+  visibility: hidden;
+}
+
+.hint {
+  font-size: var(--small);
+  color: var(--faint);
+}
+
+/* Compose and other forms */
+
+.compose,
+.setup {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.field {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+}
+
+.field .label {
+  flex: none;
+  width: 62px;
+  color: var(--faint);
+}
+
+.compose textarea {
+  margin-top: 10px;
+}
+
+/* Settings */
+
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+  line-height: 1.55;
+}
+
+.settings section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.settings h2 {
+  font-size: var(--text);
+  font-weight: 600;
+}
+
+.accounts {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.account-row {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr) auto;
+  column-gap: 20px;
+  align-items: baseline;
+}
+
+.account-row input {
+  font-weight: 600;
+}
+
+.confirm {
+  display: flex;
+  gap: 14px;
+  color: var(--soft);
+}
+
+.steps {
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.setup {
+  margin-top: 4px;
+}
+
+.setup .label {
+  width: 70px;
+}
+
+.switch {
+  display: flex;
+  gap: 14px;
+}
+
+.switch > :first-child {
+  width: 150px;
+  color: var(--ink);
+}
+
+/* Keyboard shortcuts */
+
+.keys {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.keys div {
+  display: flex;
+  gap: 16px;
+}
+
+.keys dt {
+  flex: none;
+  width: 96px;
+  font-weight: 600;
+}
+
+.keys dd {
+  margin: 0;
+  color: var(--soft);
+}
+
+/* Confirmation line, with Undo */
+
+.toast {
+  position: sticky;
+  bottom: 20px;
+  align-self: flex-start;
+  display: flex;
+  gap: 14px;
+  margin: auto 0 0 -10px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: var(--paper);
+  font-weight: 600;
+}
+
+.toast button {
+  font-weight: 400;
+  color: var(--soft);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Phone */
+
+@media (max-width: 700px) {
+  :root {
+    --text: 15px;
+    --small: 13px;
+    --nav: 18px;
+    --title: 18px;
+    /* 16px keeps iOS from zooming in when a field is focused. */
+    --reading: 16px;
+  }
+
+  .page {
+    padding: calc(18px + env(safe-area-inset-top)) 18px calc(84px + env(safe-area-inset-bottom));
+  }
+
+  input {
+    font-size: 16px;
+  }
+
+  /* Actions move to the bottom edge, within reach of a thumb. */
+  .tools {
+    position: fixed;
+    z-index: 1;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 2px 18px calc(2px + env(safe-area-inset-bottom));
+    background: var(--paper);
+  }
+
+  .tools button {
+    padding: 13px 0;
+  }
+
+  /* While writing, the keyboard covers the bottom edge, so they stay on top. */
+  .tools-on-top .views {
+    display: none;
+  }
+
+  .tools-on-top .tools {
+    position: static;
+    flex: 1;
+    padding: 0;
+  }
+
+  .tools-on-top .tools button {
+    padding: 0;
+    font-size: var(--nav);
+  }
+
+  .sub {
+    margin-top: 10px;
+  }
+
+  .list {
+    margin-top: 16px;
+  }
+
+  .row,
+  .with-accounts .row {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      'who account when'
+      'line line line';
+    column-gap: 10px;
+    row-gap: 1px;
+    padding: 9px 10px;
+  }
+
+  .who {
+    grid-area: who;
+  }
+
+  .line {
+    grid-area: line;
+  }
+
+  .tag {
+    display: none;
+  }
+
+  .account {
+    grid-area: account;
+  }
+
+  .when {
+    grid-area: when;
+  }
+
+  .thread,
+  .compose,
+  .keys,
+  .settings {
+    margin-top: 26px;
+  }
+
+  .hint {
+    display: none;
+  }
+
+  .account-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .account-row .faint {
+    grid-row: 2;
+  }
+
+  .toast {
+    bottom: calc(58px + env(safe-area-inset-bottom));
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .row {
+    transition: background-color 80ms;
+  }
+}
