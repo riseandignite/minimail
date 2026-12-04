@@ -4,6 +4,7 @@
 //
 //   bun test
 
+import { displayedReplyTarget } from '../shared/types'
 import { expect, mock, test } from 'bun:test'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -48,7 +49,8 @@ const thread = (id: string, headers: Record<string, string | string[]>, payload:
       payload: {
         ...payload,
         headers: [
-          ...Object.entries(headers).flatMap(([name, value]) => [value].flat().map((each) => ({ name, value: each }))),
+          { name: 'Received', value: 'from mail.x.example by mx.google.com with ESMTPS' },
+          ...Object.entries(headers).sort(([a], [b]) => Number(b === 'Authentication-Results') - Number(a === 'Authentication-Results')).flatMap(([name, value]) => [value].flat().map((each) => ({ name, value: each }))),
           ...(payload.headers ?? []),
         ],
       },
@@ -109,12 +111,17 @@ const THREADS = [
   ),
 ]
 
+const modified: string[] = []
 const sent: { raw: string }[] = []
 
 mock.module('../server/google', () => ({
   gmail: async (_account: string, path: string, init: { body?: string } = {}) => {
     if (path.startsWith('/threads?')) return { threads: THREADS.map(({ id, historyId }) => ({ id, historyId })) }
     if (path.startsWith('/labels/')) return { threadsUnread: 0 }
+    if (path.startsWith('/messages/') && path.endsWith('/modify')) {
+      modified.push(path)
+      return {}
+    }
     if (path === '/messages/send') {
       sent.push(JSON.parse(init.body ?? '{}') as { raw: string })
       return {}
@@ -148,9 +155,9 @@ const headersOf = (mail: { raw: string } | undefined): string =>
   Buffer.from(mail?.raw ?? '', 'base64url').toString().split('\r\n\r\n')[0] ?? ''
 
 test('one unreadable thread does not hide the others', () => {
-  expect(list.threads.map((each) => each.id)).not.toContain('too-deep')
-  expect(list.threads).toHaveLength(THREADS.length - 1)
-  expect(list.problem).toBe('1 thread could not be read.')
+  expect(first('too-deep').partial).toBe(true)
+  expect(list.threads).toHaveLength(THREADS.length)
+  expect(list.problem).toBeUndefined()
 })
 
 test('the address shown is the one in the header, not one hidden in an encoded name', () => {
@@ -170,9 +177,9 @@ test('a lookalike domain is shown in its encoded form', () => {
 })
 
 test('only the topmost verdict, the one Gmail added, decides "not verified"', () => {
-  expect(first('spoof').unverified).toBe(true)
-  expect(first('honest').unverified).toBeUndefined()
-  expect(first('two-from').unverified).toBeUndefined() // no verdict means unknown, not bad
+  expect(first('spoof').authentication).toBe('fail')
+  expect(first('honest').authentication).toBe('pass')
+  expect(first('two-from').authentication).toBe('unknown') // no verdict means unknown, not bad
 })
 
 test('text a person cannot see does not reach the screen or the model', () => {
@@ -198,7 +205,7 @@ test('file names keep their end and lose their padding', () => {
 
 test('a reply goes to exactly the addresses shown, and carries nothing smuggled in', async () => {
   expect(find('spoof').replyTo).toBe('alice@bank.example, b@evil.example')
-  await gmailbox.reply(ME, 'spoof', 'reply body')
+  await gmailbox.reply(ME, 'spoof', 'reply body', displayedReplyTarget(find('spoof')))
   const headers = headersOf(sent.at(-1))
   expect(headers).toContain('\r\nTo: alice@bank.example, b@evil.example\r\n')
   expect(headers).toContain('\r\nIn-Reply-To: <m1@evil.example>\r\n')
@@ -208,12 +215,227 @@ test('a reply goes to exactly the addresses shown, and carries nothing smuggled 
 
 test('a reply address that cannot be read safely is refused', async () => {
   expect(find('odd-from').replyTo).toBe('(unreadable address)')
-  expect(gmailbox.reply(ME, 'odd-from', 'hi')).rejects.toThrow('cannot be read safely')
+  expect(gmailbox.reply(ME, 'odd-from', 'hi', displayedReplyTarget(find('odd-from')))).rejects.toThrow('cannot be read safely')
 })
 
 test('an ordinary reply still works', async () => {
-  await gmailbox.reply(ME, 'honest', 'ok')
+  await gmailbox.reply(ME, 'honest', 'ok', displayedReplyTarget(find('honest')))
   const headers = headersOf(sent.at(-1))
   expect(headers).toContain('\r\nTo: maya@x.example\r\n')
   expect(headers).toContain('\r\nSubject: Re: Lunch\r\n')
+})
+
+test('a changed source message or recipient list requires renewed review', async () => {
+  const original = find('honest')
+  const fixture = THREADS.find((candidate) => candidate.id === 'honest')!
+  const next = thread('next', { From: 'New participant <new@x.example>' }, part('text/plain', 'Joining the discussion'))
+  fixture.messages.push(next.messages[0]!)
+  const before = sent.length
+  try {
+    await expect(gmailbox.reply(ME, 'honest', 'private draft', displayedReplyTarget(original))).rejects.toMatchObject({
+      thread: { replyTo: 'new@x.example' },
+    })
+    const changed = (await gmailbox.thread(ME, 'honest'))!
+    const target = displayedReplyTarget(changed)
+    await expect(gmailbox.reply(ME, 'honest', 'draft', { ...target, recipients: 'old@x.example' })).rejects.toThrow('target changed')
+    await expect(gmailbox.reply(ME, 'honest', 'draft', { ...target, messageId: 'old' })).rejects.toThrow('target changed')
+    expect(sent.length).toBe(before)
+    await gmailbox.reply(ME, 'honest', 'reviewed draft', target)
+    expect(headersOf(sent.at(-1))).toContain('To: new@x.example')
+  } finally {
+    fixture.messages.pop()
+  }
+})
+
+test('MIME presentation keeps attachments, related resources and forwarded mail outside the body', async () => {
+  const main = part('text/plain', 'Cover note')
+  const html = part('text/html', '<p>Rich note</p>')
+  const attachment = part('text/html', 'Enclosure', {
+    headers: [{ name: 'Content-Disposition', value: 'attachment' }],
+  })
+  const cases: [Part, string][] = [
+    [{ mimeType: 'multipart/mixed', parts: [attachment, main, html] }, 'Cover note'],
+    [{ mimeType: 'multipart/mixed', parts: [{ mimeType: 'message/rfc822', parts: [html] }, main] }, 'Cover note'],
+    [{ mimeType: 'multipart/alternative', parts: [main, html] }, 'Rich note'],
+    [{ mimeType: 'multipart/alternative', parts: [main, part('text/html', '<br>')] }, 'Cover note'],
+    [{ mimeType: 'multipart/related', parts: [main, html] }, 'Cover note'],
+  ]
+  for (const [index, [payload, expected]] of cases.entries()) {
+    const id = 'mime-' + index
+    THREADS.push(thread(id, { From: 'a@x.example' }, payload))
+    expect((await gmailbox.thread(ME, id))?.messages[0]?.body).toBe(expected)
+  }
+})
+
+test('the sender verdict requires a matching author domain and a recognized receiving trace', async () => {
+  const cases = [
+    ['dmarc=fail header.from=x.example; spf=pass smtp.mailfrom=a@sub.x.example', 'fail'],
+    ['dmarc=pass header.from=elsewhere.example', 'unknown'],
+    ['spf=pass smtp.mailfrom=a@x.example', 'unknown'],
+    ['dmarc=pass header.from=x.example', 'pass'],
+  ] as const
+  for (const [index, [result, expected]] of cases.entries()) {
+    const id = 'auth-' + index
+    THREADS.push(thread(id, { From: 'a@x.example', 'Authentication-Results': 'mx.google.com; ' + result }, part('text/plain', 'Hi')))
+    expect((await gmailbox.thread(ME, id))?.messages[0]?.authentication).toBe(expected)
+  }
+  const imported = thread('no-trace', { From: 'a@x.example', 'Authentication-Results': 'mx.google.com; dmarc=pass header.from=x.example' }, part('text/plain', 'Hi'))
+  imported.messages[0]!.payload.headers.shift()
+  THREADS.push(imported)
+  expect((await gmailbox.thread(ME, imported.id))?.messages[0]?.authentication).toBe('unknown')
+})
+
+test('the reader and model agree on destination warnings without transmitting link tokens', async () => {
+  const { encodeLink, disguisedHost, modelText } = await import('../shared/links')
+  for (const [label, href, expected] of [
+    ['docs.example', 'https://tenant.docs.example', 'tenant.docs.example'],
+    ['bücher.example', 'https://other.example', 'other.example'],
+    ['bücher.example', 'https://xn--bcher-kva.example', null],
+    ['docs.example', 'https://docs.example', null],
+    ['Login', 'https://userinfo@other.example', 'other.example'],
+  ] as const) {
+    const marked = encodeLink(label, href + '/?tracking=private')
+    expect(disguisedHost(label, href)).toBe(expected)
+    expect(modelText(marked)).toBe(expected ? label + ' (goes to ' + expected + ')' : label)
+  }
+  expect(modelText(encodeLink('Open invoice', 'https://docs.example/path?access=private'))).toBe('Open invoice (goes to docs.example)')
+  expect(modelText('See https://docs.example/path?access=private')).toBe('See docs.example')
+})
+
+test('automatic spam filing rechecks the classified message and never mutates the thread', async () => {
+  const fixture = thread('filing', { From: 'a@x.example' }, part('text/plain', 'Notice'))
+  const candidate = fixture.messages[0]!
+  fixture.messages.unshift({ ...candidate, id: 'earlier', labelIds: ['INBOX'] })
+  THREADS.push(fixture)
+  const file = (allowed = () => true) => gmailbox.fileJunk(ME, fixture.id, candidate.id, allowed)
+  candidate.labelIds = ['INBOX']
+  await file()
+  candidate.labelIds = ['UNREAD', 'INBOX']
+  fixture.messages.push({ ...candidate, id: 'newer' })
+  await file()
+  fixture.messages.pop()
+  let checks = 0
+  await file(() => ++checks === 1)
+  expect(modified).toEqual([])
+  await file()
+  expect(modified).toEqual(['/messages/filing-1/modify'])
+})
+
+test('mail limits cap streamed bytes, MIME parts and body decoding while retaining readable peers', async () => {
+  const { readMailJson, MailLimit, LIMITED_BODY } = await import('../server/mailLimits')
+  let cancelled = false
+  const stream = new ReadableStream({
+    pull(controller) { controller.enqueue(new Uint8Array(64)) },
+    cancel() { cancelled = true },
+  })
+  await expect(readMailJson(new Response(stream), 100)).rejects.toBeInstanceOf(MailLimit)
+  expect(cancelled).toBe(true)
+  await expect(readMailJson(new Response('{"ok":true}'), 100)).resolves.toEqual({ ok: true })
+  for (const [id, payload] of [
+    ['wide', { mimeType: 'multipart/mixed', parts: Array.from({ length: 2050 }, () => part('text/plain', 'x')) }],
+    ['long', part('text/plain', 'x'.repeat(2_000_001))],
+  ] as const) {
+    THREADS.push(thread(id, {}, payload))
+    const message = (await gmailbox.thread(ME, id))?.messages[0]
+    expect(message?.partial).toBe(true)
+    expect(message?.body).toBe(LIMITED_BODY)
+  }
+  const large = thread('long-conversation', { From: 'a@x.example' }, part('text/plain', 'Meeting notes. '.repeat(110_000)))
+  large.messages.push({ ...large.messages[0]!, id: 'second' }, { ...large.messages[0]!, id: 'third' })
+  THREADS.push(large)
+  const messages = (await gmailbox.thread(ME, large.id))!.messages
+  expect(messages[0]?.body.startsWith('Meeting notes.')).toBe(true)
+  expect(messages[1]?.partial).toBeUndefined()
+  expect(messages[2]?.partial).toBe(true)
+  expect((await gmailbox.thread(ME, 'honest'))?.messages[0]?.body).toBe('Friday?')
+})
+
+test('parser upgrade clears all derived data before a direct thread read and preserves account preferences', async () => {
+  const { kv, aiRow, saveTag, saveSummary, upgradeMailCache, accountRow } = await import('../server/db')
+  saveTag(ME, 'honest', 'Scam', true)
+  saveSummary(ME, 'honest', '1:obsolete')
+  db.run("UPDATE threads SET json = 'obsolete data' WHERE account = ? AND id = 'honest'", [ME])
+  kv.set('tag_mail', '1')
+  kv.set('mail_parser_version', '1')
+  upgradeMailCache()
+  expect(aiRow(ME, 'honest')).toBeNull()
+  expect(accountRow(ME)?.email).toBe(ME)
+  expect(kv.get('tag_mail')).toBe('1')
+  expect((await gmailbox.thread(ME, 'honest'))?.messages[0]?.authentication).toBe('pass')
+  saveSummary(ME, 'honest', '1:current')
+  upgradeMailCache()
+  expect(aiRow(ME, 'honest')?.summary).toBe('1:current')
+})
+
+test('a failed Keychain write leaves unrelated accounts usable across restarts and removal cleans both stores', async () => {
+  const { createSecretStore } = await import('../server/secrets')
+  const { kv } = await import('../server/db')
+  const values = new Map<string, string>()
+  let failRemoval = false
+  const backend = {
+    get: (key: string) => values.get(key) ?? null,
+    set(key: string, value: string) {
+      if (key === 'B') return false
+      values.set(key, value)
+      return true
+    },
+    remove(key: string) {
+      if (failRemoval) throw new Error('locked')
+      values.delete(key)
+    },
+  }
+  const store = createSecretStore(backend, true)
+  store.set('A', 'first')
+  expect(() => store.set('B', 'second')).toThrow('Keychain')
+  expect(kv.get('secret:B')).toBeNull()
+  const restarted = createSecretStore(backend, true)
+  expect(restarted.get('A')).toBe('first')
+  kv.set('secret:B', 'older-file-fallback')
+  values.set('B', 'older-keychain-value')
+  expect(restarted.place()).toBe('mixed')
+  expect(restarted.get('B')).toBe('older-file-fallback')
+  failRemoval = true
+  expect(() => restarted.remove('B')).toThrow('locked')
+  expect(kv.get('secret:B')).toBeNull()
+  failRemoval = false
+  restarted.remove('B')
+  expect(values.has('B')).toBe(false)
+  expect(restarted.get('A')).toBe('first')
+  expect(restarted.place()).toBe('keychain')
+})
+
+test('list and folded messages show the sender address and authentication warning', async () => {
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const { createElement } = await import('react')
+  const { ThreadList } = await import('../src/components/ThreadList')
+  const { Reader } = await import('../src/components/Reader')
+  const thread = find('spoof')
+  const sender = first('spoof')
+  const noop = () => {}
+  const row = renderToStaticMarkup(createElement(ThreadList, {
+    threads: [thread], cursor: 0, accountLabels: null, onOpen: noop,
+  }))
+  const shown = renderToStaticMarkup(createElement(Reader, {
+    thread: { ...thread, messages: [sender, first('honest')] }, accountLabel: 'Me',
+    header: { current: 'inbox', unread: 0, onView: noop }, onAct: noop, onReply: async () => {},
+  }))
+  for (const html of [row, shown.match(/class="msg folded"[^>]*>(.*?)<\/button>/s)?.[1] ?? '']) {
+    expect(html).toContain('a@evil.example')
+    expect(html).toContain('(not verified)')
+  }
+})
+
+test('a mixed-label conversation binds confirmation to the exact eligible message', async () => {
+  const fixture = thread('mixed', { From: 'a@x.example' }, part('text/plain', 'Meeting'))
+  const delivered = fixture.messages[0]!
+  fixture.messages.push({ ...delivered, id: 'separate-spam', labelIds: ['SPAM'] })
+  THREADS.push(fixture)
+  const original = (await gmailbox.thread(ME, fixture.id))!
+  expect(displayedReplyTarget(original).messageId).toBe(delivered.id)
+  fixture.messages.splice(1, 0, { ...delivered, id: 'latest-inbox' })
+  const before = sent.length
+  await expect(gmailbox.reply(ME, fixture.id, 'draft', displayedReplyTarget(original))).rejects.toMatchObject({
+    thread: { replyMessageId: 'latest-inbox' },
+  })
+  expect(sent.length).toBe(before)
 })

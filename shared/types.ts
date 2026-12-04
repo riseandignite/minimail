@@ -15,8 +15,11 @@ export interface Message {
   readonly from: string
   /** The sender's address. Shown beside the name, which alone proves nothing. */
   readonly address?: string
-  /** True when Gmail could not confirm the mail really came from that address's domain. */
-  readonly unverified?: boolean
+  /** Gmail's DMARC verdict for the displayed From domain. */
+  readonly authentication?: 'pass' | 'fail' | 'unknown'
+  readonly partial?: boolean
+  readonly inInbox?: boolean
+  readonly unread?: boolean
   readonly mine: boolean
   readonly at: number
   /** Plain text. Links are embedded with the markers described in shared/links.ts. */
@@ -32,6 +35,7 @@ export interface Thread {
   readonly who: string
   /** Every address a reply will be sent to. A sender may point it away from their own. */
   readonly replyTo?: string
+  readonly replyMessageId?: string
   readonly unread: boolean
   readonly inInbox: boolean
   readonly inSpam: boolean
@@ -39,6 +43,16 @@ export interface Thread {
   readonly tag?: string
   readonly messages: readonly Message[]
 }
+
+export interface ReplyTarget {
+  readonly messageId: string
+  readonly recipients: string
+}
+
+export const displayedReplyTarget = (thread: Thread): ReplyTarget => ({
+  messageId: thread.replyMessageId ?? '',
+  recipients: thread.replyTo ?? '',
+})
 
 export interface ThreadList {
   readonly threads: readonly Thread[]
@@ -57,15 +71,21 @@ export interface Settings {
   readonly googleReady: boolean
   readonly claude: { readonly found: boolean; readonly version?: string }
   /** Where sign-in secrets are kept: the macOS Keychain, or Minimail's own database file. */
-  readonly secretsIn: 'keychain' | 'file'
+  readonly secretsIn: 'keychain' | 'file' | 'mixed'
   /** Ask Claude for a tag on each new inbox thread. */
   readonly tagMail: boolean
-  /** Move threads Claude judges to be junk into Spam. */
+  /** Move an individually confirmed unread incoming message into Spam. */
   readonly autoSpam: boolean
   /** Set when the last Gmail sign-in failed. */
   readonly authError?: string
   /** Set when the last background call to Claude failed. */
   readonly aiError?: string
+}
+
+export interface AccountRemoval {
+  readonly app: AppState
+  readonly revoked: boolean
+  readonly credentialsRemoved: boolean
 }
 
 export interface AppState {

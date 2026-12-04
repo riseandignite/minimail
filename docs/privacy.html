@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Minimail: Privacy</title>
+    <link rel="stylesheet" href="site.css" />
+  </head>
+  <body>
+    <main>
+      <nav aria-label="Pages">
+        <a href="./">Minimail</a>
+        <a href="privacy.html" aria-current="page">Privacy</a>
+        <a href="terms.html">Terms</a>
+      </nav>
+      <h1>Privacy</h1>
+      <p>
+        Minimail is a program you run on your own computer. Its author operates no server, receives no data
+        from it, and cannot see your mail.
+      </p>
+
+      <h2>What Minimail reads from Google</h2>
+      <p>
+        With your permission, Minimail uses the Gmail API to read the messages in your connected accounts,
+        to send the messages you write, and to change labels when you archive mail or mark it as spam. It
+        asks for nothing else from your Google account.
+      </p>
+
+      <h2>Where that data goes</h2>
+      <ul>
+        <li>
+          <strong>Your computer.</strong> Messages are fetched from Google straight to your computer and
+          cached in a database file in your home folder that only your user can read. Sign-in keys are kept
+          in the macOS Keychain, or in that file on other systems.
+        </li>
+        <li>
+          <strong>Anthropic, if you use the AI features.</strong> Summaries, reply drafts and tags are made
+          by the Claude CLI installed on your computer, under your own Claude account. The text of the
+          messages involved is sent to Anthropic for that purpose and is handled under your agreement with
+          Anthropic. With tagging switched on, this includes the sender, subject and opening lines of each
+          new inbox thread. Tagging can be switched off in Settings.
+        </li>
+        <li><strong>Nowhere else.</strong> There are no analytics, no advertising and no tracking.</li>
+      </ul>
+
+      <h2>What is not done with it</h2>
+      <p>
+        Data from Google is used only to show you your mail and to carry out what you ask. It is not sold,
+        not shared with anyone else, and not used for advertising.
+      </p>
+
+      <h2>Removing it</h2>
+      <p>
+        Removing an account in Settings deletes its cached mail and cancels its sign-in at Google. You can
+        also revoke access at any time at
+        <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>. Deleting
+        the <code>~/.minimail</code> folder removes everything Minimail stored.
+      </p>
+
+      <h2>Questions</h2>
+      <p>
+        Open an issue at
+        <a href="https://github.com/riseandignite/minimail/issues">github.com/riseandignite/minimail</a>.
+      </p>
+      <p class="faint">Last updated 4 December 2026.</p>
+    </main>
+  </body>
+</html>

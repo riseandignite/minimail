@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { disguisedHost, segments, type Segment } from '../../shared/links'
 import type { Thread, ThreadAction } from '../../shared/types'
-import { api, errorText } from '../api'
+import { api, ChangedReply, errorText } from '../api'
 import { formatFull, snippet } from '../format'
+import { Sender } from './Sender'
 import { Grow } from './Grow'
 import { Header, type HeaderProps, type Tool } from './Header'
 
@@ -51,6 +52,7 @@ export const Reader = ({ thread, accountLabel, header, onAct, onReply }: Props) 
   const last = thread.messages[thread.messages.length - 1]
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(last ? [last.id] : []))
   const [reply, setReply] = useState('')
+  const [reviewRecipients, setReviewRecipients] = useState(false)
   const [busy, setBusy] = useState<'drafting' | 'sending' | null>(null)
   const [note, setNote] = useState<string | null>(null)
   const [summary, setSummary] = useState<Summary>({ status: 'idle' })
@@ -80,13 +82,14 @@ export const Reader = ({ thread, accountLabel, header, onAct, onReply }: Props) 
   }
 
   const send = async () => {
-    if (reply.trim() === '' || busy) return
+    if (reply.trim() === '' || busy || reviewRecipients) return
     setBusy('sending')
     setNote(null)
     try {
       await onReply(reply.trim())
       setReply('')
     } catch (error) {
+      if (error instanceof ChangedReply) setReviewRecipients(true)
       setNote(`Not sent: ${errorText(error)}`)
     }
     setBusy(null)
@@ -109,13 +112,7 @@ export const Reader = ({ thread, accountLabel, header, onAct, onReply }: Props) 
           isOpen(message.id) ? (
             <section key={message.id} className="msg">
               <div className="msg-head">
-                <span className="name">{message.from}</span>
-                {/* A name is whatever the sender typed; the address is what Gmail saw. */}
-                {message.address && message.address !== message.from && (
-                  <span className="to">{message.address}</span>
-                )}
-                {/* Gmail could not tie this mail to the domain it claims to come from. */}
-                {message.unverified && <span className="to">(not verified)</span>}
+                <Sender message={message} />
                 <span className="to">
                   {message.mine ? 'from' : 'to'} {accountLabel}
                 </span>
@@ -133,7 +130,7 @@ export const Reader = ({ thread, accountLabel, header, onAct, onReply }: Props) 
               className="msg folded"
               onClick={() => setOpen(new Set([...open, message.id]))}
             >
-              <span className="name">{message.from}</span>
+              <Sender message={message} />
               <span className="snippet">{snippet(message.body)}</span>
               <span className="when">{formatFull(message.at)}</span>
             </button>
@@ -156,6 +153,11 @@ export const Reader = ({ thread, accountLabel, header, onAct, onReply }: Props) 
                 {thread.replyTo ? ` to ${thread.replyTo}` : ''}
               </span>
             </div>
+            {reviewRecipients && (
+              <button type="button" onClick={() => { setReviewRecipients(false); setNote(null) }}>
+                Confirm recipients: {thread.replyTo}
+              </button>
+            )}
             <Grow
               id="reply"
               value={reply}
@@ -175,7 +177,7 @@ export const Reader = ({ thread, accountLabel, header, onAct, onReply }: Props) 
               }}
             />
             <div className="reply-actions">
-              <button type="submit" className="strong" disabled={reply.trim() === '' || busy !== null}>
+              <button type="submit" className="strong" disabled={reply.trim() === '' || busy !== null || reviewRecipients}>
                 {busy === 'sending' ? 'Sending…' : 'Send'}
               </button>
               <button type="button" onClick={() => void runDraft()} disabled={busy !== null}>

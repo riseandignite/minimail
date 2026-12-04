@@ -75,6 +75,17 @@ export const kv = {
   },
 }
 
+// The parser produces both the cached thread and the input to cached AI results.
+export const upgradeMailCache = db.transaction(() => {
+  if (kv.get('mail_parser_version') === '2') return
+  db.exec('DELETE FROM threads; DELETE FROM ai')
+  kv.set('mail_parser_version', '2')
+})
+upgradeMailCache()
+
+export const tagMailEnabled = (): boolean => kv.flag('tag_mail', false)
+export const autoSpamEnabled = (): boolean => tagMailEnabled() && kv.flag('auto_spam', false)
+
 export interface AccountRow {
   id: string
   email: string

@@ -3,7 +3,7 @@
 // the port can read and send mail: see "Security" in the README.
 
 import app from '../index.html'
-import { plainText } from '../shared/links'
+import { modelText } from '../shared/links'
 import {
   TAGS,
   type Account,
@@ -14,11 +14,11 @@ import {
   type View,
 } from '../shared/types'
 import { claudeStatus, confirmJunk, draft, summarize, tagThreads, type TagInput } from './claude'
-import { DEMO, accountRows, aiRow, db, kv, saveSummary, saveTag, toAccount } from './db'
+import { DEMO, accountRows, aiRow, autoSpamEnabled, db, kv, tagMailEnabled, saveSummary, saveTag, toAccount } from './db'
 import { demoAccounts, demoMailbox } from './demo'
 import { gmailbox } from './gmail'
 import { finishSignIn, forget, googleClient, revoke, signInUrl } from './google'
-import type { Mailbox } from './mailbox'
+import { ReplyChanged, type Mailbox } from './mailbox'
 import { CLIENT_SECRET, moveOldSecrets, secrets } from './secrets'
 
 const PORT = Number(process.env.PORT ?? 8787)
@@ -104,6 +104,7 @@ const api =
       check(request, allowCrossSite)
       return await handler(request, new URL(request.url))
     } catch (error) {
+      if (error instanceof ReplyChanged) return json({ error: error.message, thread: error.thread }, 409)
       const message = error instanceof Error ? error.message : String(error)
       return json({ error: message }, error instanceof Refusal ? error.status : 500)
     }
@@ -147,7 +148,7 @@ const sender = (message: Thread['messages'][number]): string =>
   [
     message.from,
     message.address && message.address !== message.from ? `<${message.address}>` : '',
-    message.unverified ? '(sender not verified)' : '',
+    !message.mine && message.authentication !== 'pass' ? '(sender authentication: ' + (message.authentication ?? 'unknown') + ')' : '',
   ]
     .filter((part) => part !== '')
     .join(' ')
@@ -158,7 +159,7 @@ const transcript = (thread: Thread): string =>
     `Subject: ${thread.subject}`,
     ...thread.messages.map(
       (message) =>
-        `From: ${sender(message)}\nDate: ${new Date(message.at).toISOString()}\n\n${plainText(message.body)}`,
+        `From: ${sender(message)}\nDate: ${new Date(message.at).toISOString()}\n\n${modelText(message.body)}`,
     ),
   ].join('\n\n---\n\n')
 
@@ -166,15 +167,20 @@ const BATCH = 10
 const RETRY_AFTER_MS = 5 * 60 * 1000
 const tagging = new Set<string>()
 let pausedUntil = 0
+let taggingGeneration = 0
 
 /**
  * Ask Claude to tag inbox threads that have no tag yet. Runs in the
  * background; the interface picks the tags up the next time it refreshes.
  */
 const tagInBackground = (threads: readonly Thread[]): void => {
-  if (!kv.flag('tag_mail', true) || Date.now() < pausedUntil) return
+  if (!tagMailEnabled() || Date.now() < pausedUntil) return
+  const generation = taggingGeneration
   const key = (thread: Thread): string => `${thread.account}:${thread.id}`
-  const todo = threads.filter((thread) => thread.inInbox && !thread.tag && !tagging.has(key(thread)))
+  const todo = threads.filter((thread) => {
+    const latest = thread.messages.at(-1)
+    return latest?.inInbox && !latest.mine && !latest.partial && thread.inInbox && !thread.tag && !tagging.has(key(thread))
+  })
   for (let start = 0; start < todo.length; start += BATCH) {
     const batch = todo.slice(start, start + BATCH)
     batch.forEach((thread) => tagging.add(key(thread)))
@@ -188,26 +194,33 @@ const tagInBackground = (threads: readonly Thread[]): void => {
             id: String(index),
             from: last && !last.mine ? sender(last) : thread.who,
             subject: thread.subject,
-            text: plainText(last?.body ?? '').slice(0, 1200),
+            text: modelText(last?.body ?? '').slice(0, 1200),
           }
         })
-        const results = await tagThreads(TAGS, items)
+        const allowed = () => generation === taggingGeneration && tagMailEnabled() &&
+          batch.every((thread) => accounts().some((account) => account.id === thread.account))
+        const canFile = () => allowed() && autoSpamEnabled()
+        const results = await tagThreads(TAGS, items, allowed)
+        if (!allowed()) return
         aiError = undefined
         for (const result of results) {
           const index = Number(result.id)
           const thread = batch[index]
           const item = items[index]
           if (!thread || !item) continue
+          if (!allowed()) return
           saveTag(thread.account, thread.id, result.tag, result.junk)
           // Only ever auto-file mail you have not opened yet. The batch verdict is
           // not enough to move mail: one message in a batch could be written to
           // talk the model into calling another one junk. So each candidate is
           // judged again on its own, where no other message can speak.
-          if (result.junk && thread.unread && kv.flag('auto_spam', false) && (await confirmJunk(item))) {
-            await mailbox.act(thread.account, thread.id, 'spam')
+          const message = thread.messages.at(-1)
+          if (result.junk && message?.unread && message.inInbox && canFile() && (await confirmJunk(item, canFile))) {
+            await mailbox.fileJunk(thread.account, thread.id, message.id, canFile)
           }
         }
       } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') return
         aiError = error instanceof Error ? error.message : String(error)
         pausedUntil = Date.now() + RETRY_AFTER_MS
       } finally {
@@ -224,19 +237,28 @@ const ACTIONS: readonly ThreadAction[] = ['archive', 'spam', 'inbox', 'read', 'u
 
 const lastAt = (thread: Thread): number => thread.messages[thread.messages.length - 1]?.at ?? 0
 
-const state = async (): Promise<AppState> => ({
-  accounts: accounts(),
-  settings: {
-    demo: DEMO,
-    googleReady: googleClient() !== null,
-    claude: await claudeStatus(),
-    secretsIn: secrets.place(),
-    tagMail: kv.flag('tag_mail', true),
-    autoSpam: kv.flag('auto_spam', false),
-    ...(authError ? { authError } : {}),
-    ...(aiError ? { aiError } : {}),
-  },
-})
+const state = async (): Promise<AppState> => {
+  let googleReady = false
+  let setupError = authError
+  try {
+    googleReady = googleClient() !== null
+  } catch (error) {
+    setupError = error instanceof Error ? error.message : 'Could not read Google sign-in settings.'
+  }
+  return {
+    accounts: accounts(),
+    settings: {
+      demo: DEMO,
+      googleReady,
+      claude: await claudeStatus(),
+      secretsIn: secrets.place(),
+      tagMail: tagMailEnabled(),
+      autoSpam: kv.flag('auto_spam', false),
+      ...(setupError ? { authError: setupError } : {}),
+      ...(aiError ? { aiError } : {}),
+    },
+  }
+}
 
 const server = Bun.serve({
   hostname: HOST,
@@ -250,11 +272,13 @@ const server = Bun.serve({
     '/api/settings': {
       PUT: api(async (request) => {
         const fields = await body(request)
+        if (typeof fields.tagMail === 'boolean' && fields.tagMail !== tagMailEnabled()) taggingGeneration++
+        if (typeof fields.autoSpam === 'boolean' && fields.autoSpam !== kv.flag('auto_spam', false)) taggingGeneration++
         if (typeof fields.tagMail === 'boolean') kv.set('tag_mail', fields.tagMail ? '1' : '0')
         if (typeof fields.autoSpam === 'boolean') kv.set('auto_spam', fields.autoSpam ? '1' : '0')
         if (typeof fields.googleClientId === 'string' && typeof fields.googleClientSecret === 'string') {
-          kv.set('google_client_id', fields.googleClientId.trim())
           secrets.set(CLIENT_SECRET, fields.googleClientSecret.trim())
+          kv.set('google_client_id', fields.googleClientId.trim())
         }
         return json(await state())
       }),
@@ -317,6 +341,7 @@ const server = Bun.serve({
           knownAccount(text(fields, 'account')),
           threadId(fields),
           text(fields, 'body'),
+          { messageId: text(fields, 'messageId'), recipients: text(fields, 'recipients') },
         )
         return json(thread)
       }),
@@ -329,11 +354,12 @@ const server = Bun.serve({
         const id = threadId(fields)
         const thread = await mailbox.thread(account, id)
         if (!thread) throw new Refusal('Thread not found.', 404)
-        // A summary is reused until another message arrives in the thread.
-        const stamp = `${thread.messages.length}:`
+        const input = transcript(thread)
+        const stamp = new Bun.CryptoHasher('sha256').update(input).digest('hex') + ':'
         const saved = aiRow(account, id)?.summary
         if (saved?.startsWith(stamp)) return json({ text: saved.slice(stamp.length) })
-        const summary = await summarize(transcript(thread))
+        const summary = await summarize(input)
+        if (!accounts().some((item) => item.id === account)) throw new Refusal('Account was disconnected.', 409)
         saveSummary(account, id, stamp + summary)
         return json({ text: summary })
       }),
@@ -360,17 +386,20 @@ const server = Bun.serve({
 
     '/api/accounts/remove': {
       POST: api(async (request) => {
-        const id = text(await body(request), 'id')
-        // Ask Google to cancel the sign-in too, so the saved token stops working
-        // everywhere, not only here.
-        if (!DEMO) {
-          await revoke(id)
-          forget(id)
+        const id = knownAccount(text(await body(request), 'id'))
+        const revoked = !DEMO && await revoke(id)
+        let credentialsRemoved = true
+        try {
+          if (!DEMO) forget(id)
+        } catch {
+          credentialsRemoved = false
         }
-        db.run('DELETE FROM accounts WHERE id = ?', [id])
-        db.run('DELETE FROM threads WHERE account = ?', [id])
-        db.run('DELETE FROM ai WHERE account = ?', [id])
-        return json(await state())
+        db.transaction(() => {
+          db.run('DELETE FROM accounts WHERE id = ?', [id])
+          db.run('DELETE FROM threads WHERE account = ?', [id])
+          db.run('DELETE FROM ai WHERE account = ?', [id])
+        })()
+        return json({ app: await state(), revoked, credentialsRemoved })
       }),
     },
 

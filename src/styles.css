@@ -105,7 +105,8 @@ p,
 ol,
 ul,
 h1,
-h2 {
+h2,
+h3 {
   margin: 0;
 }
 
@@ -269,6 +270,17 @@ textarea:focus-visible {
   text-overflow: ellipsis;
 }
 
+.who {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.who .to {
+  display: block;
+  font-size: var(--small);
+  font-weight: 400;
+}
+
 .unread .who {
   font-weight: 600;
 }
@@ -406,8 +418,9 @@ textarea:focus-visible {
   margin-top: 7px;
 }
 
-.msg.folded .name {
-  flex: none;
+.msg.folded .name, .msg.folded .to {
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 
 .msg.folded .snippet {
@@ -534,6 +547,50 @@ textarea:focus-visible {
 
 .setup {
   margin-top: 4px;
+}
+
+/* Gmail guide: parts are set apart by space alone, and a part's title is the only bold line. */
+
+.guide {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.guide-part {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.guide h3 {
+  font-size: var(--text);
+  font-weight: 600;
+}
+
+.guide .setup {
+  margin: 8px 0;
+}
+
+.paste-list {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* The field's name sits above its value, so a long address never wraps mid-line beside it. */
+.paste-list li {
+  display: flex;
+  flex-direction: column;
+}
+
+/* A value to paste into Google's console: one click selects all of it. */
+.paste {
+  user-select: all;
+  overflow-wrap: anywhere;
 }
 
 .setup .label {

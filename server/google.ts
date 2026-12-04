@@ -1,8 +1,8 @@
 // Google sign-in for Gmail accounts, and the access tokens that come from it.
 //
-// Minimail uses your own Google OAuth client (type "Desktop app"), so the only
-// parties that ever see your mail are Google and this computer.
+// Minimail signs in through the user's own desktop OAuth client.
 
+import { readMailJson } from './mailLimits'
 import { accountRow, db, kv, type AccountRow } from './db'
 import { CLIENT_SECRET, refreshTokenOf, secrets } from './secrets'
 
@@ -120,6 +120,7 @@ export const finishSignIn = async (state: string, code: string): Promise<string>
   }
 
   const email = profile.emailAddress
+  secrets.set(refreshTokenOf(email), token.refresh_token)
   const label = email.split('@')[0] ?? email
   // The account row holds no secret: the refresh token goes to the secret
   // store, and the short-lived access token is only ever kept in memory.
@@ -128,7 +129,6 @@ export const finishSignIn = async (state: string, code: string): Promise<string>
      ON CONFLICT (id) DO NOTHING`,
     [email, email, label, Date.now()],
   )
-  secrets.set(refreshTokenOf(email), token.refresh_token)
   remember(email, token)
   return email
 }
@@ -152,15 +152,20 @@ export const forget = (account: string): void => {
  * Tell Google to cancel an account's sign-in. Best effort: the account is
  * removed here whether or not Google can be reached.
  */
-export const revoke = async (account: string): Promise<void> => {
-  const refreshToken = secrets.get(refreshTokenOf(account))
-  if (!refreshToken) return
-  await fetch(REVOKE_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ token: refreshToken }),
-    signal: AbortSignal.timeout(8000),
-  }).catch(() => undefined)
+export const revoke = async (account: string): Promise<boolean> => {
+  try {
+    const token = secrets.get(refreshTokenOf(account))
+    if (!token) return false
+    const response = await fetch(REVOKE_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ token }),
+      signal: AbortSignal.timeout(8000),
+    })
+    return response.ok
+  } catch {
+    return false
+  }
 }
 
 const refresh = async (row: AccountRow): Promise<string> => {
@@ -178,17 +183,19 @@ const accessToken = async (account: string, force = false): Promise<string> => {
 }
 
 /** Call the Gmail API as one account. `path` starts with a slash, e.g. '/threads'. */
-export const gmail = async <T>(account: string, path: string, init: RequestInit = {}): Promise<T> => {
-  const call = async (token: string): Promise<Response> =>
-    fetch(`${GMAIL}${path}`, {
+export const gmail = async <T>(account: string, path: string, init: RequestInit = {}, allowed?: () => boolean): Promise<T> => {
+  const call = async (token: string): Promise<Response> => {
+    if (allowed && !allowed()) throw new DOMException('Mail action cancelled.', 'AbortError')
+    return fetch(`${GMAIL}${path}`, {
       ...init,
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...init.headers },
     })
+  }
   let response = await call(await accessToken(account))
   if (response.status === 401) response = await call(await accessToken(account, true))
   if (!response.ok) {
-    const detail = (await response.json().catch(() => null)) as { error?: { message?: string } } | null
+    const detail = (await readMailJson(response, 64 * 1024).catch(() => null)) as { error?: { message?: string } } | null
     throw new Error(`Gmail said ${response.status}: ${detail?.error?.message ?? response.statusText}`)
   }
-  return (await response.json()) as T
+  return readMailJson<T>(response)
 }

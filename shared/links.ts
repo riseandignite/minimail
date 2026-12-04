@@ -75,34 +75,25 @@ export const encodeLink = (label: string, href: string): string => {
   return clean && label.trim() !== '' ? `${START}${label}${MIDDLE}${clean}${END}` : label
 }
 
-const withoutWww = (host: string): string => host.toLowerCase().replace(/^www\./, '')
+const NAMED_SITE = /[\p{L}\p{M}\p{N}.\u3002\uff0e\uff61-]+/gu
 
-// Something in a link's words that reads as a web address: "paypal.com/login".
-const NAMED_SITE = /\b((?:[a-z0-9-]+\.)+[a-z]{2,})\b/i
-
-/**
- * Where a link really goes, when its words name a different site; else null.
- * This is the oldest trick in phishing, so the reader spells it out.
- *
- *   disguisedHost('paypal.com/login', 'https://paypa1.example/x')  ->  'paypa1.example'
- *   disguisedHost('Confirm', 'https://x.test/c')                   ->  null
- */
 export const disguisedHost = (label: string, href: string): string | null => {
   const url = parseUrl(href)
-  if (!url || (url.protocol !== 'http:' && url.protocol !== 'https:')) return null
-  const real = withoutWww(url.hostname)
-  // "https://bank.example@other.example/" goes to other.example: the part
-  // before the @ is a user name, put there only to be mistaken for the site.
-  if (url.username !== '' || url.password !== '') return real
-  const named = label.match(NAMED_SITE)?.[1]
-  if (!named) return null
-  const claimed = withoutWww(named)
-  const related = real === claimed || real.endsWith(`.${claimed}`) || claimed.endsWith(`.${real}`)
-  return related ? null : real
+  if (!url || !['http:', 'https:'].includes(url.protocol)) return null
+  const real = url.hostname.replace(/\.$/, '')
+  if (url.username || url.password) return real
+  for (const [name] of label.matchAll(NAMED_SITE)) {
+    const token = name.replace(/^[.\u3002\uff0e\uff61]+|[.\u3002\uff0e\uff61]+$/gu, '')
+    if (/[.\u3002\uff0e\uff61]/u.test(token) && parseUrl('https://' + token)?.hostname !== real) return real
+  }
+  return null
 }
 
-/** The body with link markers removed, for previews and for the AI. */
-export const plainText = (body: string): string => body.replace(MARKED, '$1')
+/** Preserve the same destination warning in previews and model input. */
+export const plainText = (body: string): string => body.replace(MARKED, (_match, label: string, href: string) => {
+  const host = disguisedHost(label, href)
+  return host ? label + ' (goes to ' + host + ')' : label
+})
 
 const linkifyBare = (text: string): Segment[] => {
   const segments: Segment[] = []
@@ -133,3 +124,23 @@ export const segments = (body: string): Segment[] => {
   result.push(...linkifyBare(body.slice(position)))
   return result
 }
+
+const publicLinkText = (text: string): string =>
+  text.replace(/[^\s<>"']+/gu, (word) => {
+    if (!/[/?#]/.test(word)) return word
+    const hasScheme = /^https?:\/\//i.test(word)
+    if (!hasScheme && !/^[\p{L}\p{N}.-]+\.[\p{L}\p{N}-]+[/?#]/u.test(word)) return word
+    return parseUrl(hasScheme ? word : 'https://' + word)?.hostname || word
+  })
+
+/** Send destination evidence without sending link paths, user info or tracking parameters. */
+export const modelText = (body: string): string => segments(body).map((segment) => {
+  if (segment.kind === 'text') return publicLinkText(segment.text)
+  const label = publicLinkText(segment.text)
+  const warning = disguisedHost(segment.text, segment.href)
+  const url = parseUrl(segment.href)
+  if (!url || !['https:', 'http:'].includes(url.protocol)) return label
+  const mentionsHost = [...label.matchAll(NAMED_SITE)].some(([name]) =>
+    name.includes('.') && parseUrl('https://' + name)?.hostname === url.hostname)
+  return warning || !mentionsHost ? label + ' (goes to ' + url.hostname + ')' : label
+}).join('')

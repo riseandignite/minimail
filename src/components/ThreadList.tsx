@@ -1,3 +1,4 @@
+import { Sender } from './Sender'
 import { useEffect, useRef } from 'react'
 import { CONVERSATION, type Thread } from '../../shared/types'
 import { formatShort, snippet } from '../format'
@@ -21,6 +22,7 @@ export const ThreadList = ({ threads, cursor, accountLabels, onOpen }: Props) =>
     <ul className={accountLabels ? 'list with-accounts' : 'list'}>
       {threads.map((thread, index) => {
         const last = thread.messages[thread.messages.length - 1]
+        const sender = thread.messages.findLast((message) => !message.mine)
         return (
           <li key={`${thread.account}:${thread.id}`}>
             <button
@@ -31,7 +33,7 @@ export const ThreadList = ({ threads, cursor, accountLabels, onOpen }: Props) =>
               onClick={() => onOpen(thread)}
             >
               <span className="who">
-                {thread.who}
+                {sender ? <Sender message={sender} /> : thread.who}
                 {thread.messages.length > 1 && <span className="replies">{thread.messages.length}</span>}
               </span>
               <span className="line">

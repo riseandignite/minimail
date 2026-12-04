@@ -330,7 +330,7 @@ export const parseAddress = (raw: string): Address => {
   const value = raw.slice(0, 2000).trim()
   const hasEncoded = (text: string): boolean => text.includes('=?')
   const angled = /^([^<>]*)<([^<>\s]+@[^<>\s]+)>$/.exec(value)
-  if (angled && !hasEncoded(angled[2] ?? '')) {
+  if (angled && /^[^\s<>()",;:@]+@[^\s<>()",;:@]+$/u.test(angled[2] ?? '') && !hasEncoded(angled[2] ?? '')) {
     const email = honestDomain(displayText(angled[2] ?? ''))
     const name = displayText(decodeHeader(angled[1] ?? ''), NAME_MAX).replace(/^"(.*)"$/, '$1').trim()
     return { name: name || email, email }

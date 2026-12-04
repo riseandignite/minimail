@@ -3,7 +3,9 @@
 
 import type { Message, Thread, ThreadAction, ThreadList, View } from '../shared/types'
 import { accountRow, aiRow, db } from './db'
+import { MailLimit, LIMITED_BODY } from './mailLimits'
 import { gmail } from './google'
+import { checkReplyTarget } from './mailbox'
 import type { Mailbox, NewMail } from './mailbox'
 import {
   buildRaw,
@@ -66,34 +68,37 @@ const header = (part: GmailPart | undefined, name: string): string =>
 const headers = (part: GmailPart | undefined, name: string): string[] =>
   (part?.headers ?? []).filter((candidate) => candidate.name.toLowerCase() === name.toLowerCase()).map((h) => h.value)
 
-const flatten = (part: GmailPart): GmailPart[] => [part, ...(part.parts ?? []).flatMap(flatten)]
+// Only consume the receiving service's first result. An absent, ambiguous or
+// unfamiliar result cannot authenticate the address shown in the reader.
+const senderAuthentication = (results: string, address: string): Message['authentication'] => {
+  const [local, domain, extra] = address.toLowerCase().split('@')
+  if (!local || !domain || extra !== undefined || results.length > 5000 || !/^\s*mx\.google\.com\s*;/i.test(results)) return 'unknown'
+  // Remove complete comments first. Unsupported nested comments or quoted
+  // strings make the result ambiguous, so avoid interpreting their contents.
+  const value = results.replace(/\([^()]*\)/g, ' ')
+  if (/[()"\\]/.test(value)) return 'unknown'
+  const verdicts = value.toLowerCase().split(';').filter((clause) => /^\s*dmarc\s*=/.test(clause))
+  if (verdicts.length !== 1) return 'unknown'
+  const verdict = verdicts[0]!
+  if (/^\s*dmarc\s*=\s*fail\b/.test(verdict)) return 'fail'
+  const authors = [...verdict.matchAll(/(?:^|\s)header\.from=([^\s]+)/g)]
+  return /^\s*dmarc\s*=\s*pass\b/.test(verdict) && authors.length === 1 && authors[0]?.[1] === domain ? 'pass' : 'unknown'
+}
 
-const related = (a: string, b: string): boolean => a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`)
-
-/**
- * True when Gmail checked a message and could not tie it to the domain in its
- * From address. Anyone can type any From address; what cannot be faked is a
- * signature (DKIM) or sending server (SPF) belonging to that domain. Gmail
- * records what it found in an Authentication-Results header:
- *
- *   mx.google.com; dkim=pass header.i=@x.test; spf=pass smtp.mailfrom=a@x.test; dmarc=pass header.from=x.test
- *
- * Only Gmail's own header is read (a sender can add look-alikes below it), and
- * a message without one is left alone: the answer is then "unknown", not "bad".
- */
-export const senderUnverified = (results: string, fromEmail: string): boolean => {
-  if (!/^\s*mx\.google\.com\s*;/i.test(results)) return false
-  const domain = fromEmail.slice(fromEmail.lastIndexOf('@') + 1).toLowerCase()
-  if (domain === '') return false
-  // Comments in brackets are free text; drop them before reading the verdicts.
-  const text = results.slice(0, 5000).toLowerCase().replace(/\([^()]*\)/g, ' ')
-  if (/\bdmarc=pass\b/.test(text)) return false
-  const proven = text.split(';').flatMap((part): string[] => {
-    const dkim = /\bdkim=pass\b/.test(part) ? /\bheader\.[id]=(\S+)/.exec(part)?.[1] : undefined
-    const spf = /\bspf=pass\b/.test(part) ? /\bsmtp\.mailfrom=(\S+)/.exec(part)?.[1] : undefined
-    return [dkim, spf].flatMap((value) => (value ? [value.slice(value.lastIndexOf('@') + 1)] : []))
-  })
-  return !proven.some((candidate) => related(candidate, domain))
+const receivedAuthentication = (payload: GmailPart, address: string): Message['authentication'] => {
+  // Gmail places its result after the inbound MX trace. Imported messages and
+  // other layouts without a recognizable receiving boundary remain unknown.
+  let inbound = false
+  for (const field of payload.headers ?? []) {
+    const name = field.name.toLowerCase()
+    if (name === 'authentication-results') return inbound ? senderAuthentication(field.value, address) : 'unknown'
+    if (name === 'received') {
+      if (inbound) return 'unknown'
+      inbound = /\bby\s+mx\.google\.com(?=\s|;)/i.test(field.value)
+      if (!inbound && /^\s*from\b/i.test(field.value)) return 'unknown'
+    } else if (inbound && name !== 'received-spf') return 'unknown'
+  }
+  return 'unknown'
 }
 
 const decodeBody = (part: GmailPart): string => {
@@ -106,54 +111,105 @@ const decodeBody = (part: GmailPart): string => {
   }
 }
 
-const bodyOf = (payload: GmailPart, isReply: boolean): string => {
-  const parts = flatten(payload).filter((part) => !part.filename && part.body?.data)
-  const plain = parts.find((part) => part.mimeType === 'text/plain')
-  const html = parts.find((part) => part.mimeType === 'text/html')
-  // Prefer the HTML part: mail programs often send a degraded or empty plain
-  // part alongside it, and only the HTML carries real links.
-  if (html) {
-    const text = htmlToText(decodeBody(html), isReply)
-    if (text !== '') return text
+interface BodyParts { preferred: GmailPart; plain?: GmailPart }
+interface PartBudget { parts: number; bytes: number }
+
+// Visit each accessible MIME node once. Recursion stops before descending past
+// the depth limit. Only multipart/alternative may replace a plain body with HTML.
+const readMessage = (root: GmailPart, isReply: boolean, budget: PartBudget) => {
+  const attachments: string[] = []
+  const visit = (part: GmailPart, depth: number, allowBody: boolean): BodyParts | undefined => {
+    if (depth > 32 || ++budget.parts > 2048) throw new MailLimit()
+    const type = part.mimeType?.toLowerCase() ?? ''
+    if (part.filename) attachments.push(fileName(part.filename))
+    if (part.filename || headers(part, 'Content-Disposition').some((value) => !/^inline(?:\s*;|\s*$)/i.test(value.trim())) || type.startsWith('message/')) return
+    const children = part.parts ?? []
+    if (!type.startsWith('multipart/')) {
+      if (allowBody && (part.body?.data || part.body?.attachmentId) && (type === 'text/plain' || type === 'text/html')) return { preferred: part }
+      return
+    }
+    const alternative = type === 'multipart/alternative'
+    const related = type === 'multipart/related'
+    const start = related ? /\bstart\s*=\s*"?([^";\s]+)/i.exec(header(part, 'Content-Type'))?.[1] : undefined
+    let selected: BodyParts | undefined
+    for (const [index, child] of children.entries()) {
+      const rootPart = !related || (start ? header(child, 'Content-ID').trim() === start : index === 0)
+      const candidate = visit(child, depth + 1, allowBody && rootPart && (alternative || !selected))
+      if (!candidate) continue
+      if (!selected) selected = candidate
+      else if (alternative) {
+        const plain = [selected.preferred, candidate.preferred, selected.plain, candidate.plain]
+          .find((part) => part?.mimeType?.toLowerCase() === 'text/plain')
+        const preferred = candidate.preferred.mimeType?.toLowerCase() === 'text/html' ? candidate.preferred : selected.preferred
+        selected = { preferred, plain: plain === preferred ? undefined : plain }
+      }
+    }
+    return selected
   }
-  if (plain) return isReply ? stripQuoted(decodeBody(plain)) : cleanPlain(decodeBody(plain))
-  return ''
+
+  try {
+    const selected = visit(root, 0, true)
+    if (!selected) return { body: '', attachments }
+    const render = (part: GmailPart): string => {
+      if (!part.body?.data && part.body?.attachmentId) throw new MailLimit()
+      const bytes = Math.ceil((part.body?.data?.length ?? 0) * 3 / 4)
+      if (bytes > 2_000_000 || bytes > budget.bytes) throw new MailLimit()
+      budget.bytes -= bytes
+      const decoded = decodeBody(part)
+      if (part.mimeType?.toLowerCase() === 'text/html') return htmlToText(decoded, isReply)
+      return isReply ? stripQuoted(decoded) : cleanPlain(decoded)
+    }
+    const body = render(selected.preferred) || (selected.plain ? render(selected.plain) : '')
+    return { body, attachments }
+  } catch (error) {
+    if (!(error instanceof MailLimit)) throw error
+    return { body: LIMITED_BODY, partial: true, attachments }
+  }
 }
 
+const limitedThread = (id: string): StoredThread => ({
+  id, subject: 'Conversation exceeds the safe preview limit',
+  messages: [{ id, from: '(unknown sender)', fromEmail: '', mine: false, at: 0, body: LIMITED_BODY,
+    partial: true, attachments: [], labels: [], replyTo: '', to: '', rfcId: '', references: '' }],
+})
+
 const toStored = (raw: GmailThread): StoredThread => {
-  const messages = (raw.messages ?? []).map((message, index): StoredMessage => {
+  if ((raw.messages?.length ?? 0) > 256) return limitedThread(raw.id)
+  const budget: PartBudget = { parts: 0, bytes: 4_000_000 }
+  const delivered = (raw.messages ?? []).filter((message) => !message.labelIds?.includes('DRAFT'))
+  const messages = delivered.map((message, index): StoredMessage => {
     const payload = message.payload ?? {}
     // A message should have one From header with one address. With more, mail
     // programs disagree about which is "the" sender, so all of it is shown.
-    const from = parseAddress(headers(payload, 'From').join(', '))
+    const fromHeaders = headers(payload, 'From')
+    const from = parseAddress(fromHeaders.join(', '))
+    const fromEmail = fromHeaders.length === 1 ? from.email : ''
     const labels = message.labelIds ?? []
     const mine = labels.includes('SENT')
     return {
       id: message.id,
       from: from.name,
-      fromEmail: from.email,
-      // The topmost Authentication-Results header is the one Gmail added.
-      ...(!mine && senderUnverified(header(payload, 'Authentication-Results'), from.email) ? { unverified: true } : {}),
-      replyTo: header(payload, 'Reply-To') || header(payload, 'From'),
+      fromEmail,
+      ...(!mine ? { authentication: receivedAuthentication(payload, fromEmail) } : {}),
+      replyTo: headers(payload, 'Reply-To').join(', ') || fromEmail,
       to: header(payload, 'To'),
       mine,
       at: Number(message.internalDate ?? 0),
-      body: bodyOf(payload, index > 0),
-      attachments: flatten(payload)
-        .map((part) => fileName(part.filename ?? ''))
-        .filter((name) => name !== ''),
+      ...readMessage(payload, index > 0, budget),
       rfcId: header(payload, 'Message-ID'),
       references: header(payload, 'References'),
       labels,
     }
   })
-  const subject = displayText(decodeHeader(header(raw.messages?.[0]?.payload, 'Subject'))) || 'No subject'
+  const subject = displayText(decodeHeader(header(delivered[0]?.payload, 'Subject'))) || 'No subject'
   return { id: raw.id, subject, messages }
 }
 
 /** The message a reply answers: the last one from someone else, or failing that the last one. */
-const replyTarget = (stored: StoredThread): StoredMessage | undefined =>
-  stored.messages.findLast((message) => !message.mine) ?? stored.messages[stored.messages.length - 1]
+const replyTarget = (stored: StoredThread): StoredMessage | undefined => {
+  const available = stored.messages.filter((message) => !message.labels.some((label) => ['SPAM', 'TRASH', 'DRAFT'].includes(label)))
+  return available.findLast((message) => !message.mine) ?? available.at(-1)
+}
 
 /**
  * Every address a reply to that message goes to. Reply-To wins over From, as
@@ -172,7 +228,7 @@ const toThread = (account: string, stored: StoredThread): Thread => {
   const replyTo = target
     ? replyRecipients(target)
         .map((email) => email || '(unreadable address)')
-        .join(', ')
+        .join(', ') || '(unreadable address)'
     : ''
   const tag = aiRow(account, stored.id)?.tag ?? undefined
   return {
@@ -180,16 +236,19 @@ const toThread = (account: string, stored: StoredThread): Thread => {
     account,
     subject: stored.subject,
     who: other?.from ?? (parseAddresses(stored.messages[0]?.to ?? '')[0]?.name || 'You'),
-    ...(replyTo ? { replyTo } : {}),
+    ...(target ? { replyTo, replyMessageId: target.id } : {}),
     unread: has('UNREAD'),
     inInbox: has('INBOX'),
-    inSpam: has('SPAM'),
+    inSpam: has('SPAM') && !has('INBOX'),
     ...(tag ? { tag } : {}),
-    messages: stored.messages.map(({ id, from, fromEmail, unverified, mine, at, body, attachments }) => ({
+    messages: stored.messages.map(({ id, from, fromEmail, authentication, partial, labels, mine, at, body, attachments }) => ({
       id,
       from: mine ? 'You' : from,
       ...(mine || fromEmail === '' ? {} : { address: fromEmail }),
-      ...(unverified ? { unverified } : {}),
+      ...(authentication ? { authentication } : {}),
+      ...(partial ? { partial } : {}),
+      inInbox: labels.includes('INBOX') && !labels.includes('SPAM') && !labels.includes('TRASH'),
+      unread: labels.includes('UNREAD'),
       mine,
       at,
       body,
@@ -209,14 +268,25 @@ const cached = (account: string, id: string): { historyId: string; thread: Store
 
 /** Load one thread, from the cache when Gmail says it has not changed. */
 const load = async (account: string, id: string, historyId?: string): Promise<StoredThread> => {
-  const hit = cached(account, id)
-  if (hit && historyId !== undefined && hit.historyId === historyId) return hit.thread
-  const raw = await gmail<GmailThread>(account, `/threads/${encodeURIComponent(id)}?format=full`)
-  const stored = toStored(raw)
+  if (historyId !== undefined) {
+    const hit = cached(account, id)
+    if (hit?.historyId === historyId) return hit.thread
+  }
+  let stored: StoredThread
+  let revision = historyId ?? ''
+  try {
+    const raw = await gmail<GmailThread>(account, `/threads/${encodeURIComponent(id)}?format=full`)
+    stored = toStored(raw)
+    revision = raw.historyId
+  } catch (error) {
+    if (!(error instanceof MailLimit)) throw error
+    stored = limitedThread(id)
+  }
+  if (!accountRow(account)) throw new Error('Account was disconnected.')
   db.run(
     `INSERT INTO threads (account, id, history_id, json) VALUES (?, ?, ?, ?)
      ON CONFLICT (account, id) DO UPDATE SET history_id = excluded.history_id, json = excluded.json`,
-    [account, id, raw.historyId, JSON.stringify(stored)],
+    [account, id, revision, JSON.stringify(stored)],
   )
   return stored
 }
@@ -286,15 +356,29 @@ export const gmailbox: Mailbox = {
     db.run('DELETE FROM threads WHERE account = ? AND id = ?', [account, id])
   },
 
+  async fileJunk(account, id, messageId, allowed) {
+    if (!allowed()) return
+    const current = await gmail<GmailThread>(account, `/threads/${encodeURIComponent(id)}?format=minimal&fields=messages(id,labelIds)`)
+    const latest = current.messages?.at(-1)
+    const labels = latest?.labelIds ?? []
+    if (latest?.id !== messageId || !labels.includes('INBOX') || !labels.includes('UNREAD') ||
+        labels.some((label) => ['SENT', 'DRAFT', 'SPAM', 'TRASH'].includes(label)) || !allowed()) return
+    await gmail(account, `/messages/${encodeURIComponent(messageId)}/modify`, {
+      method: 'POST', body: JSON.stringify(CHANGES.spam),
+    }, allowed)
+    db.run('DELETE FROM threads WHERE account = ? AND id = ?', [account, id])
+  },
+
   async send(account, mail: NewMail) {
     const raw = buildRaw({ from: fromHeader(account), ...mail })
     await gmail(account, '/messages/send', { method: 'POST', body: JSON.stringify({ raw }) })
   },
 
-  async reply(account, id, body) {
+  async reply(account, id, body, expected) {
     const stored = await load(account, id)
     const target = replyTarget(stored)
     if (!target) throw new Error('This thread has no message to reply to.')
+    checkReplyTarget(toThread(account, stored), expected)
     const recipients = replyRecipients(target)
     if (recipients.length === 0 || recipients.includes('')) {
       // Sending the header on as it came would let Gmail read an address out of
@@ -317,7 +401,7 @@ export const gmailbox: Mailbox = {
   ownerName(account) {
     const row = db
       .query<{ json: string }, [string]>('SELECT json FROM threads WHERE account = ? LIMIT 200')
-      .all(account)
+      .iterate(account)
     for (const { json } of row) {
       const mine = (JSON.parse(json) as StoredThread).messages.find((message) => message.mine)
       const name = mine?.from.split(' ')[0]

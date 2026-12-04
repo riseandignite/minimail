@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import type { AppState, Thread, ThreadAction, ThreadList as Listing, View } from '../shared/types'
-import { api, errorText } from './api'
+import { api, ChangedReply, errorText } from './api'
 import { Compose } from './components/Compose'
 import { Header, type HeaderProps } from './components/Header'
 import { Help } from './components/Help'
@@ -194,8 +194,18 @@ export const App = () => {
   }
 
   const sendReply = async (thread: Thread, body: string) => {
-    const updated = await api.reply(thread.account, thread.id, body)
-    dispatch({ type: 'screen', screen: { kind: 'thread', thread: updated } })
+    const stillOpen = () => {
+      const current = latest.current.screen
+      return current.kind === 'thread' && current.thread.account === thread.account && current.thread.id === thread.id
+    }
+    let updated: Thread
+    try {
+      updated = await api.reply(thread, body)
+    } catch (error) {
+      if (error instanceof ChangedReply && stillOpen()) dispatch({ type: 'screen', screen: { kind: 'thread', thread: error.thread } })
+      throw error
+    }
+    if (stillOpen()) dispatch({ type: 'screen', screen: { kind: 'thread', thread: updated } })
     dispatch({ type: 'toast', toast: { text: 'Sent' } })
     void refresh()
   }

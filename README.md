@@ -27,11 +27,17 @@ bun start
 Open http://localhost:8787, choose Settings, and follow the steps there. (`bun run dev`
 is the same with hot reload, for working on the code.) In short:
 
-1. Create a Google Cloud project and turn on the Gmail API.
-2. Set up the consent screen (audience External) and publish the app.
+1. Create a Google Cloud project for Minimail and turn on the Gmail API.
+2. Set up the sign-in screen with audience External.
 3. Create an OAuth client of type "Desktop app".
-4. Paste its client ID and secret into Settings, then choose "Connect a Gmail account".
+4. Publish the app, or add each Gmail address as a test user. Left in Testing, Google
+   signs you out every 7 days. The Publish button stays grey until the four App domain
+   fields on the Branding page are filled in and saved.
+5. Paste the client ID and secret into Settings, then choose "Connect a Gmail account".
    Repeat that last step for each account.
+
+Nothing here waits for Google to approve anything. Settings walks through every
+screen and says what Google's errors mean (`src/components/GmailGuide.tsx`).
 
 The client ID and secret can also be given as `GOOGLE_CLIENT_ID` and
 `GOOGLE_CLIENT_SECRET` in a `.env` file.
@@ -67,9 +73,9 @@ and answer; it cannot act.
   of fetched threads, and tags and summaries. Set `MINIMAIL_HOME` to move it.
 - Mail travels between Google and this computer. Text you summarize, draft from
   or tag is sent to Anthropic through the Claude CLI.
-- With "Tag new mail" on (the default), the sender, subject and first 1,200
-  characters of each new inbox thread go to Anthropic to be tagged. Turn it off
-  in Settings to send only what you summarize or draft from.
+- When you enable "Tag new mail" in Settings, the sender, subject and first 1,200
+  characters of eligible incoming mail from all connected accounts go to Anthropic.
+  Automatic tagging starts off. Disabling it cancels queued transfers.
 
 ## Security
 
@@ -77,21 +83,21 @@ Minimail is built for one person on their own computer. What it does about the
 ways a mail client usually gets hurt:
 
 - **Hostile email.** Mail is shown as plain text: no HTML, no scripts, no remote
-  images, so no tracking pixels. The text converter reads each message once,
-  left to right, and cannot be slowed down or crashed by how a message is built
-  (`server/text.ts`).
+  images, so no tracking pixels. Large conversations and deeply nested MIME parts show a limited preview.
+  Parsing limits the response bytes, MIME depth, part count and decoded text
+  (`server/mailLimits.ts` and `server/gmail.ts`).
 - **Who it is from.** The sender's address is shown beside the name, read from
   the header as it was sent, so an address hidden in an encoded name is not
   believed. "(not verified)" appears when Gmail could not tie the mail to the
   domain it claims. Lookalike domains written in other alphabets are shown in
-  their encoded form (`xn--...`). The reply form lists every address a reply
-  will go to.
+  their encoded form (`xn--...`). The reply form lists every destination. If the target message or addresses change,
+  sending pauses with the draft intact for another review.
 - **Links.** Only web and mailto links work. A link whose words name one site
   while it leads to another says so: "bank.example (goes to other.example)".
   mailto links keep their recipient, subject and body and nothing else.
 - **Hidden text.** Characters that take no space on screen, including the ones
   that can carry a message only a language model would read, are removed, so
-  Claude is shown exactly what you are shown.
+  Claude receives visible text and link-destination warnings.
 - **Other websites.** The server answers only its own page: requests from other
   sites, from other programs' pages on localhost, and under a made-up Host name
   are refused (`check` in `server/index.ts`). The page refuses to open inside a
@@ -110,8 +116,8 @@ What it does not protect against yet:
   `localhost:8787` can use the API. Anything running as you can read the mail
   cache in `~/.minimail/minimail.db`, which is not encrypted, and can ask the
   Keychain for the sign-in keys.
-- **A stolen, unlocked Mac.** Remove an account in Settings to cancel its token
-  at Google, or revoke Minimail at https://myaccount.google.com/permissions.
+- **A stolen, unlocked Mac.** Remove an account in Settings and check the revocation result.
+  If Google could not confirm, revoke Minimail at https://myaccount.google.com/permissions.
 
 `bun test` pushes a set of hostile messages (spoofed senders, smuggled headers,
 invisible text, trick links) through the Gmail layer and checks what would be

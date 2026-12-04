@@ -2,8 +2,9 @@
 // so the interface can be tried, and worked on, without a Gmail account.
 
 import type { Account, Thread, ThreadAction, View } from '../shared/types'
-import { aiRow, saveTag } from './db'
+import { DEMO, aiRow, saveTag } from './db'
 import { ACCOUNTS, THREADS, type Thread as DemoThread } from './demoData'
+import { checkReplyTarget } from './mailbox'
 import type { Mailbox } from './mailbox'
 
 export const demoAccounts: readonly Account[] = ACCOUNTS.map(({ id, label }) => ({
@@ -44,7 +45,7 @@ const addressOf = (name: string): string =>
 const fromDemo = (thread: DemoThread): Thread => {
   const messages = thread.messages.map((message) => ({
     ...message,
-    ...(message.mine ? {} : { address: message.address ?? addressOf(message.from) }),
+    ...(message.mine ? {} : { address: message.address ?? addressOf(message.from), authentication: message.unverified ? 'fail' as const : 'pass' as const, inInbox: thread.place === 'inbox' || thread.place === 'screened', unread: thread.unread }),
     attachments: [],
   }))
   const other = messages.findLast((message) => !message.mine)
@@ -53,6 +54,7 @@ const fromDemo = (thread: DemoThread): Thread => {
     account: thread.account,
     subject: thread.subject,
     who: other?.from ?? thread.to ?? 'You',
+    replyMessageId: (other ?? messages.at(-1))?.id,
     replyTo: other?.address ?? addressOf(thread.to ?? 'someone'),
     unread: thread.unread,
     inInbox: !IN_SPAM.has(thread.id) && (thread.place === 'inbox' || thread.place === 'screened'),
@@ -63,9 +65,11 @@ const fromDemo = (thread: DemoThread): Thread => {
 
 let threads: Thread[] = THREADS.map(fromDemo)
 
-for (const [id, tag] of Object.entries(TAGGED)) {
-  const thread = threads.find((candidate) => candidate.id === id)
-  if (thread) saveTag(thread.account, id, tag, IN_SPAM.has(id))
+if (DEMO) {
+  for (const [id, tag] of Object.entries(TAGGED)) {
+    const thread = threads.find((candidate) => candidate.id === id)
+    if (thread) saveTag(thread.account, id, tag, IN_SPAM.has(id))
+  }
 }
 
 const withTag = (thread: Thread): Thread => {
@@ -126,6 +130,12 @@ export const demoMailbox: Mailbox = {
     change(id, (thread) => ({ ...thread, ...CHANGES[action] }))
   },
 
+  async fileJunk(account, id, messageId, allowed) {
+    const thread = threads.find((thread) => thread.account === account && thread.id === id)
+    if (thread?.messages.length === 1 && thread.messages[0]?.id === messageId &&
+        thread.unread && thread.inInbox && allowed()) await demoMailbox.act(account, id, 'spam')
+  },
+
   async send(account, mail) {
     const id = crypto.randomUUID()
     threads = [
@@ -134,6 +144,8 @@ export const demoMailbox: Mailbox = {
         account,
         subject: mail.subject || 'No subject',
         who: mail.to,
+        replyTo: mail.to,
+        replyMessageId: id + '-0',
         unread: false,
         inInbox: false,
         inSpam: false,
@@ -143,12 +155,17 @@ export const demoMailbox: Mailbox = {
     ]
   },
 
-  async reply(account, id, body) {
+  async reply(account, id, body, expected) {
+    const current = await demoMailbox.thread(account, id)
+    if (!current) throw new Error('Thread not found.')
+    checkReplyTarget(current, expected)
+    const sentId = crypto.randomUUID()
     change(id, (thread) => ({
       ...thread,
+      replyMessageId: thread.messages.findLast((message) => !message.mine)?.id ?? sentId,
       messages: [
         ...thread.messages,
-        { id: crypto.randomUUID(), from: 'You', mine: true, at: Date.now(), body, attachments: [] },
+        { id: sentId, from: 'You', mine: true, at: Date.now(), body, attachments: [] },
       ],
     }))
     const updated = await demoMailbox.thread(account, id)

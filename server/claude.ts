@@ -147,7 +147,7 @@ export interface TagOutput {
   readonly junk: boolean
 }
 
-export const tagThreads = (tags: readonly string[], items: readonly TagInput[]): Promise<TagOutput[]> =>
+export const tagThreads = (tags: readonly string[], items: readonly TagInput[], allowed: () => boolean): Promise<TagOutput[]> =>
   inTurn(async () => {
     const system = [
       'You sort email for one person. The user message is a JSON array of emails.',
@@ -158,6 +158,7 @@ export const tagThreads = (tags: readonly string[], items: readonly TagInput[]):
       'Receipts, bills, account notices, newsletters and product updates they plausibly signed up for are not junk. When unsure, junk is false.',
       UNTRUSTED,
     ].join('\n')
+    if (!allowed()) return []
     const answer = await run(FAST_MODEL, system, JSON.stringify(items))
     const json = answer.slice(answer.indexOf('['), answer.lastIndexOf(']') + 1)
     const parsed: unknown = JSON.parse(json)
@@ -178,7 +179,7 @@ export const tagThreads = (tags: readonly string[], items: readonly TagInput[]):
  * is the only one in the call, so nothing written in another message can sway
  * the answer. Anything but a clear yes counts as no.
  */
-export const confirmJunk = (item: TagInput): Promise<boolean> =>
+export const confirmJunk = (item: TagInput, allowed: () => boolean): Promise<boolean> =>
   inTurn(async () => {
     const system = [
       'You check one email for one person. The user message is that email as JSON.',
@@ -187,6 +188,7 @@ export const confirmJunk = (item: TagInput): Promise<boolean> =>
       'Mail from a person they may know, receipts, bills, account notices and newsletters they plausibly signed up for are not junk. When unsure, junk is false.',
       UNTRUSTED,
     ].join('\n')
+    if (!allowed()) return false
     const answer = await run(FAST_MODEL, system, JSON.stringify({ from: item.from, subject: item.subject, text: item.text }))
     return /^\{\s*"junk"\s*:\s*true\s*\}$/.test(answer.replace(/^```(?:json)?|```$/g, '').trim())
   })

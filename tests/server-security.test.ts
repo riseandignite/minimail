@@ -1,0 +1,111 @@
+import { expect, test } from 'bun:test'
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { displayedReplyTarget, type AccountRemoval, type AppState, type Thread, type ThreadList } from '../shared/types'
+
+const owner = 'owner@example.test'
+
+const until = async (ready: () => boolean) => {
+  for (let attempt = 0; attempt < 300; attempt++) {
+    if (ready()) return
+    await Bun.sleep(10)
+  }
+  throw new Error('Timed out waiting for fixture')
+}
+
+const withServer = async (run: (dir: string, origin: string) => Promise<void>) => {
+  const dir = mkdtempSync(join(tmpdir(), 'minimail-routes-'))
+  const cli = join(dir, 'fixture-cli')
+  writeFileSync(cli, '#!' + process.execPath + '\n' + [
+    "import { appendFileSync, existsSync } from 'node:fs'",
+    "if (process.argv.includes('--version')) { console.log('fixture 1'); process.exit(0) }",
+    "const input = await Bun.stdin.text()",
+    "appendFileSync('../calls', input + '\\n')",
+    "while (!existsSync('../release')) await Bun.sleep(10)",
+    "console.log(JSON.stringify({ result: '[]' }))",
+  ].join('\n'), { mode: 0o700 })
+  const child = Bun.spawn([process.execPath, '--preload', './tests/fixtures/offline-providers.ts', 'server/index.ts'], {
+    env: {
+      PATH: process.env.PATH, HOME: dir, MINIMAIL_TEST_HOME: dir, MINIMAIL_HOME: dir, MINIMAIL_KEYCHAIN: '0',
+      GOOGLE_CLIENT_ID: 'fixture', GOOGLE_CLIENT_SECRET: 'fixture', CLAUDE_BIN: cli, PORT: '0', NODE_ENV: 'production',
+    },
+    stdout: 'pipe', stderr: 'pipe',
+  })
+  try {
+    const { value } = await child.stdout.getReader().read()
+    const origin = new TextDecoder().decode(value).match(/http:\/\/127\.0\.0\.1:\d+/)?.[0]
+    if (!origin) throw new Error('Server failed to start: ' + await new Response(child.stderr).text())
+    await run(dir, origin)
+  } finally {
+    writeFileSync(join(dir, 'release'), '')
+    child.kill()
+    await child.exited
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+const request = (origin: string, path: string, body?: object, method = 'POST') =>
+  fetch(origin + '/api/' + path, body === undefined ? {} : {
+    method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  })
+
+test('reply API returns the updated recipients without sending until reviewed', () => withServer(async (dir, origin) => {
+  const listing: ThreadList = await (await request(origin, 'threads')).json()
+  const thread = listing.threads.find((item) => item.id === 't0')!
+  const draft = { account: owner, id: thread.id, body: 'Private reply' }
+  writeFileSync(join(dir, 'new-recipient'), '')
+  const stale = await request(origin, 'reply', { ...draft, ...displayedReplyTarget(thread) })
+  expect(stale.status).toBe(409)
+  expect(existsSync(join(dir, 'sent'))).toBe(false)
+  const { thread: current } = await stale.json() as { thread: Thread }
+  expect(current.replyTo).toBe('new@example.test')
+  const sent = await request(origin, 'reply', { ...draft, ...displayedReplyTarget(current) })
+  expect(sent.status).toBe(200)
+  const envelope = JSON.parse(readFileSync(join(dir, 'sent'), 'utf8'))
+  expect(Buffer.from(envelope.raw, 'base64url').toString()).toContain('To: new@example.test')
+}))
+
+test('first use is private and disabling tagging cancels work waiting for the CLI', () => withServer(async (dir, origin) => {
+  const state: AppState = await (await request(origin, 'state')).json()
+  expect(state.settings.tagMail).toBe(false)
+  await request(origin, 'threads')
+  expect(existsSync(join(dir, 'calls'))).toBe(false)
+  await request(origin, 'settings', { tagMail: true }, 'PUT')
+  await request(origin, 'threads')
+  const calls = join(dir, 'calls')
+  await until(() => existsSync(calls))
+  expect(JSON.parse(readFileSync(calls, 'utf8'))).toHaveLength(10)
+  await request(origin, 'settings', { tagMail: false }, 'PUT')
+  // Re-enable and put a distinct message behind the old batch in the same CLI
+  // queue. Seeing it proves the queue advanced past the cancelled work.
+  writeFileSync(join(dir, 'barrier'), '')
+  await request(origin, 'settings', { tagMail: true }, 'PUT')
+  await request(origin, 'threads')
+  writeFileSync(join(dir, 'release'), '')
+  await until(() => readFileSync(calls, 'utf8').includes('Queue barrier'))
+  const batches = readFileSync(calls, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+  expect(batches.map((batch) => batch.length)).toEqual([10, 1])
+  expect(batches[1][0].subject).toBe('Queue barrier')
+}))
+
+test('an oversized Gmail response leaves a visible limited thread alongside readable mail', () => withServer(async (dir, origin) => {
+  writeFileSync(join(dir, 'limited'), '')
+  const listing: ThreadList = await (await request(origin, 'threads')).json()
+  expect(listing.threads).toHaveLength(11)
+  expect(listing.threads.find((item) => item.id === 't0')?.messages[0]?.partial).toBe(true)
+  expect(listing.threads.find((item) => item.id === 't1')?.messages[0]?.body).toBe('Lunch on Friday?')
+}))
+
+for (const mode of ['ok', 'rejected', 'offline', 'locked']) {
+  test('account removal reports remote and local results: ' + mode, () => withServer(async (dir, origin) => {
+    writeFileSync(join(dir, 'revocation'), mode === 'locked' ? 'ok' : mode)
+    if (mode === 'locked') writeFileSync(join(dir, 'locked'), '')
+    const response = await request(origin, 'accounts/remove', { id: owner })
+    expect(response.status).toBe(200)
+    const result: AccountRemoval = await response.json()
+    expect(result.app.accounts).toHaveLength(0)
+    expect(result.revoked).toBe(mode === 'ok' || mode === 'locked')
+    expect(result.credentialsRemoved).toBe(mode !== 'locked' || process.platform !== 'darwin')
+  }))
+}

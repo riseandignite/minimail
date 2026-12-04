@@ -3,8 +3,8 @@
 // so it does not belong in a plain file.
 //
 // On a Mac they go in the login Keychain (service "Minimail"), which is
-// encrypted and stays out of plain-text backups. Elsewhere, or when the
-// Keychain cannot be used, they stay in Minimail's own database file.
+// encrypted and stays out of plain-text backups. Other platforms and explicit
+// file-storage mode use the local database.
 //
 //   secrets.set('gmail maya@x.test', token)
 //   secrets.get('gmail maya@x.test')   // -> token, or null
@@ -17,7 +17,7 @@ const SECURITY = '/usr/bin/security'
 // A copy of Minimail pointed at another folder (MINIMAIL_HOME) keeps its own set.
 const SERVICE = HOME === join(homedir(), '.minimail') ? 'Minimail' : `Minimail ${HOME}`
 
-let keychain = process.platform === 'darwin' && !DEMO && process.env.MINIMAIL_KEYCHAIN !== '0'
+const preferKeychain = process.platform === 'darwin' && !DEMO && process.env.MINIMAIL_KEYCHAIN !== '0'
 
 /** Keychain item names are passed on a command line, so anything unusual is hex-encoded. */
 const item = (name: string): string =>
@@ -34,7 +34,9 @@ const keychainGet = (name: string): string | null => {
     stdout: 'pipe',
     stderr: 'ignore',
   })
-  return found.exitCode === 0 ? decode(found.stdout.toString().trim()) : null
+  if (found.exitCode === 44) return null // errSecItemNotFound
+  if (found.exitCode !== 0) throw new Error('Cannot read the Mac Keychain. Unlock it and try again.')
+  return decode(found.stdout.toString().trim())
 }
 
 const keychainSet = (name: string, value: string): boolean => {
@@ -47,43 +49,57 @@ const keychainSet = (name: string, value: string): boolean => {
 }
 
 const keychainRemove = (name: string): void => {
-  Bun.spawnSync([SECURITY, 'delete-generic-password', '-s', SERVICE, '-a', item(name)], {
+  const result = Bun.spawnSync([SECURITY, 'delete-generic-password', '-s', SERVICE, '-a', item(name)], {
     stdout: 'ignore',
     stderr: 'ignore',
   })
+  if (result.exitCode !== 0 && result.exitCode !== 44) throw new Error('The Keychain item could not be removed.')
 }
 
 const fileKey = (name: string): string => `secret:${name}`
 
-// Reading the Keychain starts a program each time, so answers are remembered
-// for as long as the server runs.
-const known = new Map<string, string | null>()
-
-export const secrets = {
-  get: (name: string): string | null => {
-    if (!keychain) return kv.get(fileKey(name))
-    if (!known.has(name)) known.set(name, keychainGet(name))
-    return known.get(name) ?? null
-  },
-
-  set: (name: string, value: string): void => {
-    if (keychain && !keychainSet(name, value)) {
-      console.warn('Minimail could not use the Keychain; sign-in secrets will be kept in its database file instead.')
-      keychain = false
-    }
-    if (keychain) known.set(name, value)
-    else kv.set(fileKey(name), value)
-  },
-
-  remove: (name: string): void => {
-    if (keychain) keychainRemove(name)
-    known.delete(name)
-    db.run('DELETE FROM kv WHERE key = ?', [fileKey(name)])
-  },
-
-  /** Where secrets are being kept, for the Settings screen. */
-  place: (): 'keychain' | 'file' => (keychain ? 'keychain' : 'file'),
+interface KeychainStore {
+  get(name: string): string | null
+  set(name: string, value: string): boolean
+  remove(name: string): void
 }
+
+export const createSecretStore = (keychain: KeychainStore | null, useKeychain: boolean) => {
+  const known = new Map<string, string>()
+  const removeFile = (name: string) => db.run('DELETE FROM kv WHERE key = ?', [fileKey(name)])
+  return {
+    get(name: string): string | null {
+      // Older versions silently fell back to SQLite. That copy is the last write.
+      const saved = kv.get(fileKey(name))
+      if (saved !== null || !useKeychain || !keychain) return saved
+      const value = known.get(name) ?? keychain.get(name)
+      if (value !== null) known.set(name, value)
+      return value
+    },
+    set(name: string, value: string): void {
+      if (useKeychain && keychain) {
+        if (!keychain.set(name, value)) throw new Error('Cannot save to the Mac Keychain. Unlock it and try again.')
+        removeFile(name)
+        known.set(name, value)
+      } else {
+        kv.set(fileKey(name), value)
+      }
+    },
+    remove(name: string): void {
+      known.delete(name)
+      removeFile(name)
+      keychain?.remove(name)
+    },
+    place(): 'keychain' | 'file' | 'mixed' {
+      if (!useKeychain) return 'file'
+      return db.query("SELECT 1 FROM kv WHERE key LIKE 'secret:%' LIMIT 1").get() ? 'mixed' : 'keychain'
+    },
+  }
+}
+
+const nativeKeychain = process.platform === 'darwin' && !DEMO
+  ? { get: keychainGet, set: keychainSet, remove: keychainRemove } : null
+export const secrets = createSecretStore(nativeKeychain, preferKeychain)
 
 export const CLIENT_SECRET = 'google-client-secret'
 export const refreshTokenOf = (account: string): string => `gmail ${account}`
