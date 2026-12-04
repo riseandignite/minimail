@@ -62,3 +62,7 @@ Things that are not obvious:
   rules allow only the app's own origin; anything refused goes to the default
   browser, and only `http`, `https` and `mailto` links may.
 - The app listens on 127.0.0.1:8790, `bun dev` on 8787, so both can run.
+- `bun run app:build` only builds, into `build/stable-macos-arm64/` (`-x64` on
+  Intel); `bun run app` builds and installs.
+- The icon is drawn in `desktop/icon.svg`. After changing it, remake the
+  iconset with `rsvg-convert` at 16, 32, 128, 256 and 512 px, each also at 2x.

@@ -13,11 +13,44 @@ carefully. fork it and build the rest.
   <img alt="minimail's inbox: one list across three gmail accounts, with unread mail in bold and tags like newsletter, notification and promotion" src="docs/screenshot-light.png">
 </picture>
 
-## mac app
+## what it does
+
+- **one inbox for all your gmail accounts.** one list, driven from the keyboard:
+  `j` `k` to move, `e` to archive, `r` to reply.
+- **your agents can use your mail.** claude code, codex and other mcp clients on
+  your mac can search, read, send and archive across every account. ask "what's
+  unread across my inboxes?" in any session.
+- **claude, with no api key.** summaries, reply drafts and tags run through the
+  `claude` you are already signed in to. a summary says what the mail actually
+  says: "price update" becomes "price goes from $10 to $12".
+- **built for mail from strangers.** mail opens as plain text. the sender's
+  pictures stay unloaded, so opening a message does not tell them you read it.
+  lookalike domains and links that lie about where they go are called out.
+  `bun test` pushes hostile mail through all of it.
+- **search that finds "secu" in "security".** gmail matches whole words only.
+  minimail also matches the start of words in mail it has already fetched, as
+  you type.
+- **it all stays on your mac.** it runs as a mac app or a browser tab on
+  `127.0.0.1`. mail goes between google and your computer, and to claude only
+  when it summarizes, drafts or tags. there is no minimail server, account or
+  analytics.
+
+## try it
 
 ```bash
 bun install
 ```
+
+```bash
+bun run demo
+```
+
+open http://localhost:8787. this is invented mail, with nothing connected, and
+it is gone when you stop it. you need [bun](https://bun.sh).
+
+## use it on your mail
+
+### the mac app
 
 ```bash
 bun run app
@@ -25,53 +58,50 @@ bun run app
 
 this builds `Minimail.app`, puts it in `/Applications` (or `~/Applications` if
 that is not writable) and opens it. run it again after pulling changes: it quits
-the running copy and replaces it. `bun run app:build` only builds, into
-`build/stable-macos-arm64/` (`-x64` on intel). you need a mac and
-[bun](https://bun.sh); there is no download, you build it yourself.
+the running copy and replaces it. you need a mac. there is no download, you
+build it yourself.
 
-it runs the same server as `bun start` inside the app,
-on `127.0.0.1:8790`, so it can run next to `bun dev`. it uses the mac's own
-webkit, not a bundled chromium.
-
+- the app runs the same server as `bun start`, on `127.0.0.1:8790`, in the mac's
+  own webkit, not a bundled chromium.
 - closing the window keeps minimail running. the dock icon brings it back.
 - google sign-in opens in your default browser, then comes back to the app.
 - links in mail open in your browser. only web and mailto links leave the app.
-- the app and `bun start` share accounts and mail (`~/.minimail`). don't run
-  both on your real mail at once: the database expects one writer.
+- the first build downloads electrobun's toolchain into `~/.hutch`. its
+  installer adds `~/.hutch/bin` to your `PATH` with a line in `~/.zshrc`,
+  without asking. delete that line if you don't want it; builds still work.
 
-### app or browser
+**window or browser.** the app always runs the server; you choose where you look
+at it.
 
-the app always runs the server; you choose where you look at it.
-
-- view › open in browser opens http://127.0.0.1:8790 in your default
-  browser, once. the window stays as it was.
-- settings › mac app › open in your browser makes the browser the place
-  minimail opens: at launch and from the dock icon you get a browser tab
-  instead of the window, and google sign-in finishes in that tab. turn it off
-  to get the window back. window › minimail (⌘0) shows the window either way.
+- view › open in browser opens minimail in your default browser, once.
+- settings › mac app › open in your browser makes the browser the place minimail
+  opens, at launch and from the dock. google sign-in then finishes in that tab.
+  window › minimail (⌘0) still shows the window.
 - settings › mac app › start when you log in starts minimail quietly at login,
-  with no window or tab, so a bookmark or pinned tab of http://127.0.0.1:8790
-  works after a restart, in a browser the app has opened minimail in before
-  (that is how the browser gets its key). it is a launchd agent,
+  with no window or tab. a pinned tab of http://127.0.0.1:8790 then works after
+  a restart, in a browser the app has opened minimail in before (that is how the
+  browser gets its key). it is a launchd agent,
   `~/Library/LaunchAgents/app.minimail.desktop.plist`, listed under login items
-  in system settings. only the installed app (in an applications folder) offers
-  it, so a build run from `build/` never takes over your login.
+  in system settings. only the installed app offers it, so a build run from
+  `build/` never takes over your login.
 
 in a browser, extensions allowed on every site can read your mail, and some
 shortcuts (⌘W, ⌘L) belong to the browser. the app's window runs no extensions.
 
-`bun run app:dev` builds and opens it with logs in the terminal.
+### without the app
 
-the first build downloads electrobun's toolchain (hutch) into `~/.hutch`, and its
-installer adds `~/.hutch/bin` to your `PATH` with a line in `~/.zshrc` without
-asking. delete that line if you don't want it; the build still works. the
-icon is drawn in `desktop/icon.svg`; after changing it, remake the iconset with
-`rsvg-convert` at 16, 32, 128, 256 and 512 px, each also at 2x.
+```bash
+bun start
+```
 
-## use it with gmail
+open the link it prints. the link works once and gives that browser the key to
+minimail; after that, plain http://127.0.0.1:8787 opens it. if you have the app,
+use its browser mode instead, so only one program writes your mail: the app and
+`bun start` share `~/.minimail`, and the database expects one writer.
 
-in the app, or in the browser (below), choose settings and follow the steps
-there. in short:
+### connect gmail
+
+choose settings and follow the steps there. in short:
 
 1. create a google cloud project and turn on the gmail api.
 2. set up the sign-in screen with audience external.
@@ -82,36 +112,20 @@ there. in short:
 5. paste the client id and secret into settings, then connect each account.
 
 with `bun start`, the id and secret can also go in `.env` as `GOOGLE_CLIENT_ID`
-and `GOOGLE_CLIENT_SECRET`. the app does not read `.env`. minimail asks google for
-one permission, `gmail.modify`: read, send and label mail.
-
-## in a browser
-
-```bash
-bun run demo
-```
-
-open http://localhost:8787. invented mail, nothing connected, gone when you stop
-it.
-
-```bash
-bun start
-```
-
-open the link it prints for your real mail, without the app. the link works
-once and gives that browser the key to minimail; after that, plain
-http://127.0.0.1:8787 opens it (see security). if you have the
-app, use its browser mode instead (above), so one program writes your mail.
-`bun dev` is the way to work on minimail: it reloads as you edit.
+and `GOOGLE_CLIENT_SECRET`. the app does not read `.env`. minimail asks google
+for one permission, `gmail.modify`: read, send and label mail.
 
 ## claude
 
 summaries, drafts and tags call `claude -p` on your machine, so there is no api
-key. run `claude` once to sign in. every call runs with no tools, no mcp servers,
-no settings, in an empty folder (`server/claude.ts`).
+key. run `claude` once to sign in. every call runs with no tools, no mcp
+servers, no settings, in an empty folder (`server/claude.ts`).
 
+- **summaries** keep every number, date and name as written, and say what the
+  sender wants from you.
+- **drafts**: write a few notes in a reply and press `⌘ j`.
 - **tags**: receipt, notification, newsletter, promotion, cold outreach, scam.
-  mail from a person gets none.
+  mail from a person gets none. "tag new mail" is off until you turn it on.
 - **move junk to spam**: off until you turn it on. claude is asked twice about
   each message, and it lands in gmail's own spam.
 - **models**: `haiku` for tags and drafts, `sonnet` for summaries. change them
@@ -119,29 +133,19 @@ no settings, in an empty folder (`server/claude.ts`).
 
 ## agents
 
-claude code, codex and other agents on your mac can use your mail through
-minimail, across every connected account. from a fresh fork to asking claude
-about your inbox:
+with minimail running and an account connected, turn on settings › agents › let
+agents use your mail. it shows a key and the lines to paste, with your address
+and key filled in. for [claude code](https://claude.com/claude-code):
 
-1. build and open the app: `bun install`, then `bun run app` (see "mac app").
-   without the app, `bun start` serves it at http://localhost:8787.
-2. connect gmail: settings, then the google setup and "connect a gmail account"
-   for each address (see "use it with gmail").
-3. install [claude code](https://claude.com/claude-code) and run `claude` once
-   to sign in.
-4. in minimail, turn on settings › agents › let agents use your mail. it shows
-   a key and the line to paste in terminal, with your address and key filled in:
+```bash
+claude mcp add --scope user --transport http minimail http://127.0.0.1:8790/mcp --header "Authorization: Bearer <key>"
+```
 
-   ```bash
-   claude mcp add --scope user --transport http minimail http://127.0.0.1:8790/mcp --header "Authorization: Bearer <key>"
-   ```
+`--scope user` makes it available in every project. the code tab of the claude
+desktop app uses the same setup. `claude mcp list` should show `minimail` as
+connected.
 
-   `--scope user` makes it available in every project, not one folder. the
-   code tab of the claude desktop app uses the same setup.
-5. check it: `claude mcp list` shows `minimail` as connected. then ask, in any
-   session, "what's unread across my inboxes?"
-
-for codex, paste the other block from settings into `~/.codex/config.toml`:
+for codex, in `~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.minimail]
@@ -156,23 +160,29 @@ before it sends, add to `~/.claude/settings.json`:
 { "permissions": { "allow": ["mcp__minimail__list_accounts", "mcp__minimail__search_threads", "mcp__minimail__read_thread"] } }
 ```
 
-it is an mcp server (streamable http, json answers, no sessions) inside
-minimail's own server, so it works only while minimail runs: "start when you
-log in" keeps it there. claude.ai on the web or phone cannot reach it, since it
-listens on your mac alone. the tools: `list_accounts`, `search_threads` (gmail
-search syntax), `read_thread`, `send_email`, `reply_to_thread`, `update_thread`
-(archive, spam, inbox, read, unread). sending happens at once, from the account
-you name, with its signature. no attachments yet.
+the tools: `list_accounts`, `search_threads` (gmail search syntax),
+`read_thread`, `send_email`, `reply_to_thread`, `update_thread` (archive, spam,
+inbox, read, unread). sending happens at once, from the account you name, with
+its signature. no attachments yet.
 
-- off until you turn it on. turning it off forgets the key; on again makes a
-  new one, which locks out every agent that had the old one.
+it is an mcp server (streamable http, json answers, no sessions) inside
+minimail's own server, so it works only while minimail runs; "start when you log
+in" keeps it there. claude.ai on the web or phone cannot reach it, since it
+listens on your mac alone.
+
+- turning it off forgets the key. turning it on again makes a new one, which
+  locks out every agent that had the old one.
 - the key is checked on every request. requests a browser marks as coming from
   a page, minimail's own included, are refused, so a web page cannot use it.
 - mail is written by strangers. an agent with your shell that reads it can be
   talked into sending or forwarding things. the tools tell the agent to treat
   mail as data, which helps but is not a wall: watch what it sends.
 
-## where your data lives
+## privacy and security
+
+built for one person on their own computer.
+
+**where your data lives**
 
 - sign-in keys: the macos keychain, service `Minimail`. elsewhere, or with
   `MINIMAIL_KEYCHAIN=0`, the database.
@@ -180,14 +190,12 @@ you name, with its signature. no attachments yet.
   threads, tags, summaries. `MINIMAIL_HOME` moves it. attachments are not kept:
   each is fetched from gmail when you save it.
 - mail travels between google and your computer. text you summarize, draft from
-  or tag goes to anthropic. "tag new mail" (off by default) sends the sender,
-  subject and first 1,200 characters of incoming mail.
+  or tag goes to anthropic. "tag new mail" sends the sender, subject and first
+  1,200 characters of incoming mail.
 - logos of confirmed senders come from google's favicon service, by domain only,
   kept for 30 days (`server/logos.ts`).
 
-## security
-
-built for one person on their own computer.
+**reading mail**
 
 - mail opens as plain text. "original" shows the designed layout in a sandboxed
   frame: no scripts, no forms, no outside fonts or styles. pictures the sender
@@ -204,25 +212,31 @@ built for one person on their own computer.
 - attachments only ever download, under a name that cannot reach another folder
   or hide its real ending. they never open inside minimail, where a web page
   attachment could act as minimail itself.
+
+**sending mail**
+
 - mail goes only to addresses that read as plain addresses, the same ones you
   see. bcc recipients are not shown to anyone else.
 - if the reply target changes after you looked, sending pauses with the draft
   intact.
-- the server listens on `127.0.0.1`, answers only its own page and refuses to be
-  framed (`check` in `server/index.ts`). `MINIMAIL_HOST` with
+
+**the server**
+
+- it listens on `127.0.0.1`, answers only its own page and refuses to be framed
+  (`check` in `server/index.ts`). `MINIMAIL_HOST` with
   `MINIMAIL_ALLOW_NETWORK=1` opens it to a network; do that only on one that is
   yours alone.
-- every request to the server needs a key, made once per install and kept with
-  the sign-in keys (`server/lock.ts`). the app hands it to each window or tab
-  it opens; from a terminal, the server prints a link that works once. without
-  it, other users of this computer and programs that cannot read your files
-  get nothing from the port. a browser that shows "minimail is locked" was not
-  opened that way yet. demo mail has no key.
+- every request needs a key, made once per install and kept with the sign-in
+  keys (`server/lock.ts`). the app hands it to each window or tab it opens; from
+  a terminal, the server prints a link that works once. without it, other users
+  of this computer and programs that cannot read your files get nothing from the
+  port. a browser that shows "minimail is locked" was not opened that way yet.
+  demo mail has no key.
 
-not covered yet: a program running as you can read the key, the keychain items
-and the unencrypted database, so it can read your mail. the app is not signed or
-notarized: build it yourself. on a stolen, unlocked mac, remove accounts in
-settings, or revoke at https://myaccount.google.com/permissions.
+**not covered yet**: a program running as you can read the key, the keychain
+items and the unencrypted database, so it can read your mail. the app is not
+signed or notarized: build it yourself. on a stolen, unlocked mac, remove
+accounts in settings, or revoke at https://myaccount.google.com/permissions.
 
 `bun test` pushes hostile mail through the gmail layer
 (`tests/hostile-mail.test.ts`). found a hole? open an issue.
@@ -244,13 +258,27 @@ settings, or revoke at https://myaccount.google.com/permissions.
 | `⌘ j` | draft a reply from your notes |
 | `?` | show this list |
 
-## where to change things
+## fork it
+
+minimail is the part every mail client needs. what you build on it is up to
+you. some places to start:
+
+- **another mail source.** `server/mailbox.ts` is everything the server needs
+  from one. `gmail.ts` and `demo.ts` implement it; imap or fastmail would be one
+  more file.
+- **your own sorting.** the tags, the summary and the draft are prompts in
+  `server/claude.ts`. change what they look for, or add your own.
+- **your own look.** the whole look is `src/styles.css`. all interface state is
+  one reducer in `src/store.ts`.
+- **more for agents.** each tool is one entry in `server/mcp.ts`: a name, what
+  it takes, and what it does.
 
 ```
 server/mailbox.ts   what a mail source must do. gmail.ts and demo.ts implement it
 server/gmail.ts     gmail: list, read, label, send
 server/claude.ts    the one place a model is called, and how it is fenced in
 server/mcp.ts       agents' way in: the /mcp endpoint, its key and its tools
+server/search.ts    search as you type, by the start of a word
 server/text.ts      html email to plain text, and back to raw mail
 server/index.ts     routes, request checks, background tagging
 server/lock.ts      the key every request needs, and the links that hand it over
@@ -260,6 +288,9 @@ src/styles.css      the whole look
 desktop/main.ts     the mac app: window, menus, which links may leave
 tests/              hostile mail, pushed through the gmail layer
 ```
+
+`bun dev` reloads as you edit. [AGENTS.md](AGENTS.md) says how to work on
+minimail, for you and for your agents.
 
 ## not there yet
 
