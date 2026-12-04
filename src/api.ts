@@ -37,6 +37,9 @@ export const api = {
   reply: (thread: Thread, body: string) =>
     send<Thread>('/api/reply', { account: thread.account, id: thread.id, body, ...displayedReplyTarget(thread) }),
   summary: (account: string, id: string) => send<{ text: string }>('/api/ai/summary', { account, id }),
+  /** Address of one message as its sender laid it out, for the frame in the reader. */
+  originalUrl: (account: string, id: string, message: string): string =>
+    `/api/original?${new URLSearchParams({ account, id, message })}`,
   draft: (account: string, id: string, notes: string) =>
     send<{ text: string }>('/api/ai/draft', { account, id, notes }),
   renameAccount: (id: string, label: string) => send<AppState>('/api/accounts/rename', { id, label }),

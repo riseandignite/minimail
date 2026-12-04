@@ -109,6 +109,23 @@ const THREADS = [
     },
     part('text/plain', 'Friday?'),
   ),
+  thread(
+    'page',
+    {
+      From: 'Shop <news@mail.shop.example>',
+      Subject: 'Sale',
+      'Authentication-Results': 'mx.google.com; dkim=pass header.i=@mail.shop.example; dmarc=pass (p=REJECT) header.from=shop.example',
+    },
+    {
+      mimeType: 'multipart/related',
+      parts: [
+        part('text/html', '<script>steal()</script><p>Sale <img src="cid:pic1"> <img src="cid:pic10"> <img src="cid:vector"></p>'),
+        part('image/png', 'PNG-ONE', { headers: [{ name: 'Content-ID', value: '<pic1>' }] }),
+        { mimeType: 'image/png', headers: [{ name: 'Content-ID', value: '<pic10>' }], body: { attachmentId: 'big' } },
+        part('image/svg+xml', '<svg onload="steal()"/>', { headers: [{ name: 'Content-ID', value: '<vector>' }] }),
+      ],
+    },
+  ),
 ]
 
 const modified: string[] = []
@@ -127,6 +144,12 @@ mock.module('../server/google', () => ({
       return {}
     }
     const id = decodeURIComponent(path.split('/')[2]?.split('?')[0] ?? '')
+    if (path.includes('/attachments/')) return { data: base64('PNG-TEN') }
+    if (path.startsWith('/messages/')) {
+      const owner = THREADS.find((candidate) => candidate.messages.some((message) => message.id === id))
+      if (!owner) throw new Error('Gmail said 404')
+      return { ...owner.messages.find((message) => message.id === id), threadId: owner.id }
+    }
     const found = THREADS.find((candidate) => candidate.id === id)
     if (!found) throw new Error('Gmail said 404')
     return found
@@ -285,6 +308,58 @@ test('the sender verdict requires a matching author domain and a recognized rece
   expect((await gmailbox.thread(ME, imported.id))?.messages[0]?.authentication).toBe('unknown')
 })
 
+test('verdicts as Gmail really writes them: quoted bounce addresses, comments, organisation domains', async () => {
+  const cases = [
+    // A bulk sender: the bounce address is quoted, and the policy belongs to the organisation's domain.
+    ['dkim=pass header.i=@mail.x.example header.s=s1 header.b=abc; spf=pass (google.com: domain of bounce+a=b@x.example designates 192.0.2.1 as permitted sender) smtp.mailfrom="bounce+a=b@x.example"; dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=x.example', 'pass'],
+    // Text the sender chose, dressed up as a verdict, inside a quoted string and inside a comment.
+    ['spf=pass smtp.mailfrom="a; dmarc=pass header.from=x.example; b"; dmarc=fail (p=NONE) header.from=x.example', 'fail'],
+    ['spf=pass (x; dmarc=pass header.from=x.example) smtp.mailfrom=a@x.example', 'unknown'],
+    ['spf=pass smtp.mailfrom="a@x.example; dmarc=pass header.from=x.example', 'unknown'],
+    // No policy published: a signature by exactly the sender's domain is accepted, any other is not.
+    ['dkim=pass header.i=@mail.x.example header.s=s1', 'pass'],
+    ['dkim=pass header.i=@elsewhere.example header.s=s1', 'unknown'],
+    ['dkim=fail header.i=@mail.x.example header.s=s1', 'unknown'],
+    // A policy "domain" that is only an ending, or only looks like a parent.
+    ['dmarc=pass header.from=example', 'unknown'],
+    ['dmarc=pass header.from=l.x.example', 'unknown'],
+  ] as const
+  for (const [index, [result, expected]] of cases.entries()) {
+    const id = 'real-' + index
+    THREADS.push(thread(id, { From: 'a@mail.x.example', 'Authentication-Results': 'mx.google.com; ' + result }, part('text/plain', 'Hi')))
+    expect((await gmailbox.thread(ME, id))?.messages[0]?.authentication).toBe(expected)
+  }
+})
+
+test('a logo stands beside a sender only when Gmail confirmed them, and never for a mail service', async () => {
+  const { logoDomain } = await import('../server/logos')
+  expect(first('page').logo).toBe('shop.example')
+  expect(first('spoof').logo).toBeUndefined()
+  expect(first('two-from').logo).toBeUndefined()
+  expect(logoDomain('a@news.shop.co.uk', 'pass')).toBe('shop.co.uk')
+  expect(logoDomain('a@news.shop.example', 'unknown')).toBeNull()
+  expect(logoDomain('someone@gmail.com', 'pass')).toBeNull()
+  expect(logoDomain('id@xn--pple-43d.com', 'pass')).toBeNull()
+  expect(logoDomain('a@localhost', 'pass')).toBeNull()
+})
+
+test('the original of a message carries its own pictures and is only given for the right thread', async () => {
+  expect(first('page').html).toBe(true)
+  expect(first('honest').html).toBeUndefined()
+  // The plain text shown by default never holds the page's script.
+  expect(first('page').body).not.toContain('steal')
+  const original = (await gmailbox.original(ME, 'page', 'page-1')) ?? ''
+  // Each picture lands in its own place: "pic1" must not swallow the start of "pic10".
+  expect(original).toContain(`<img src="data:image/png;base64,${Buffer.from('PNG-ONE').toString('base64')}">`)
+  expect(original).toContain(`<img src="data:image/png;base64,${Buffer.from('PNG-TEN').toString('base64')}">`)
+  // SVG is a document, not a picture, and is left out.
+  expect(original).toContain('cid:vector')
+  // The page is returned as written. What it may do is decided by the rules it is served with.
+  expect(original).toContain('<script>')
+  expect(await gmailbox.original(ME, 'honest', 'honest-1')).toBeNull()
+  expect(await gmailbox.original(ME, 'honest', 'page-1')).toBeNull()
+})
+
 test('the reader and model agree on destination warnings without transmitting link tokens', async () => {
   const { encodeLink, disguisedHost, modelText } = await import('../shared/links')
   for (const [label, href, expected] of [
@@ -404,7 +479,7 @@ test('a failed Keychain write leaves unrelated accounts usable across restarts a
   expect(restarted.place()).toBe('keychain')
 })
 
-test('list and folded messages show the sender address and authentication warning', async () => {
+test('the list shows the name alone; an open thread shows the address and the warning', async () => {
   const { renderToStaticMarkup } = await import('react-dom/server')
   const { createElement } = await import('react')
   const { ThreadList } = await import('../src/components/ThreadList')
@@ -413,16 +488,24 @@ test('list and folded messages show the sender address and authentication warnin
   const sender = first('spoof')
   const noop = () => {}
   const row = renderToStaticMarkup(createElement(ThreadList, {
-    threads: [thread], cursor: 0, accountLabels: null, onOpen: noop,
+    threads: [thread, find('page')], cursor: 0, accountLabels: null, onOpen: noop, onToggleRead: noop,
   }))
-  const shown = renderToStaticMarkup(createElement(Reader, {
-    thread: { ...thread, messages: [sender, first('honest')] }, accountLabel: 'Me',
+  // The sender's cell holds the name and nothing else.
+  expect(row.match(/<span class="who">(.*?)<\/span>/)?.[1]).toBe('Alice &lt;alice@bank.example&gt;')
+  // Only the confirmed sender gets a logo.
+  expect(row.match(/<img/g)).toHaveLength(1)
+  expect(row).toContain('src="/api/logo/shop.example"')
+  // The last message of a thread is open and the ones before it are folded.
+  const read = (messages: typeof thread.messages): string => renderToStaticMarkup(createElement(Reader, {
+    thread: { ...thread, messages }, accountLabel: 'Me',
     header: { current: 'inbox', unread: 0, onView: noop }, onAct: noop, onReply: async () => {},
   }))
-  for (const html of [row, shown.match(/class="msg folded"[^>]*>(.*?)<\/button>/s)?.[1] ?? '']) {
-    expect(html).toContain('a@evil.example')
-    expect(html).toContain('(not verified)')
-  }
+  // Folded: the warning stays with the name.
+  expect(read([sender, first('honest')]).match(/class="msg folded"[^>]*>(.*?)<\/button>/s)?.[1]).toContain('(not verified)')
+  // Open: the address and the warning stand beside the name.
+  const shown = read([first('honest'), sender])
+  expect(shown.match(/<section class="msg">(.*?)<\/section>/s)?.[1]).toContain('a@evil.example (not verified) to Me')
+  expect(shown).not.toContain('verification unknown')
 })
 
 test('a mixed-label conversation binds confirmation to the exact eligible message', async () => {

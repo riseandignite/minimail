@@ -109,3 +109,38 @@ for (const mode of ['ok', 'rejected', 'offline', 'locked']) {
     expect(result.credentialsRemoved).toBe(mode !== 'locked' || process.platform !== 'darwin')
   }))
 }
+
+test('the original of a message is served as a foreign page that can run nothing', () => withServer(async (_dir, origin) => {
+  const address = 'original?' + new URLSearchParams({ account: owner, id: 't0', message: 't0-page' })
+  const page = await request(origin, address)
+  expect(page.status).toBe(200)
+  expect(page.headers.get('content-type')).toStartWith('text/html')
+  const rules = page.headers.get('content-security-policy') ?? ''
+  expect(rules).toStartWith('sandbox allow-popups allow-popups-to-escape-sandbox;')
+  expect(rules).not.toContain('allow-scripts')
+  expect(rules).not.toContain('allow-same-origin')
+  expect(rules).toContain("default-src 'none'")
+  // Pictures load over https only.
+  expect(rules).toContain('img-src data: https:;')
+  expect(page.headers.get('referrer-policy')).toBe('no-referrer')
+  const html = await page.text()
+  expect(html).toContain('<p>Hello</p>')
+  // The page's own <meta> rules (here: go somewhere else at once) are taken out.
+  expect(html).not.toContain('http-equiv')
+
+  // Another site cannot ask for it, and even a refusal is served under the same rules.
+  const foreign = await fetch(origin + '/api/' + address, { headers: { 'sec-fetch-site': 'cross-site' } })
+  expect(foreign.status).toBe(403)
+  expect(foreign.headers.get('content-security-policy')).toStartWith('sandbox')
+  expect(await foreign.text()).not.toContain('Hello')
+
+  expect((await request(origin, 'original?' + new URLSearchParams({ account: 'x@example.test', id: 't0', message: 't0-page' }))).status).toBe(400)
+  expect((await request(origin, 'original?' + new URLSearchParams({ account: owner, id: 't0', message: '../t0' }))).status).toBe(400)
+}))
+
+test('a logo is never fetched for a name that is not a plain site', () => withServer(async (_dir, origin) => {
+  // The fixture refuses every network destination but Gmail, so a 404 here also means nothing was fetched.
+  for (const name of ['shop.example', 'gmail.com', 'localhost', '127.0.0.1', 'a.b.shop.example', 'shop.example%2F..%2Fx']) {
+    expect((await request(origin, 'logo/' + name)).status).toBe(404)
+  }
+}))

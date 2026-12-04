@@ -61,8 +61,8 @@ and answer; it cannot act.
   mail Claude judges to be junk goes to Gmail's own Spam, where "Not spam" brings
   it back. Before anything is moved, Claude is asked again about that one email
   on its own, so a message cannot talk the model into binning someone else's.
-- Models: `haiku` for tags, `sonnet` for summaries and drafts. Change them with
-  `MINIMAIL_MODEL_FAST` and `MINIMAIL_MODEL_WRITING`.
+- Models: `haiku` for tags and drafts, `sonnet` for summaries. Change them with
+  `MINIMAIL_MODEL_FAST`, `MINIMAIL_MODEL_DRAFT` and `MINIMAIL_MODEL_WRITING`.
 
 ## Where your data lives
 
@@ -73,6 +73,9 @@ and answer; it cannot act.
   of fetched threads, and tags and summaries. Set `MINIMAIL_HOME` to move it.
 - Mail travels between Google and this computer. Text you summarize, draft from
   or tag is sent to Anthropic through the Claude CLI.
+- A confirmed sender's logo is fetched by this server from Google's favicon
+  service, by site name alone ("example.com"), and kept for 30 days. The sender
+  is never contacted (`server/logos.ts`).
 - When you enable "Tag new mail" in Settings, the sender, subject and first 1,200
   characters of eligible incoming mail from all connected accounts go to Anthropic.
   Automatic tagging starts off. Disabling it cancels queued transfers.
@@ -83,13 +86,18 @@ Minimail is built for one person on their own computer. What it does about the
 ways a mail client usually gets hurt:
 
 - **Hostile email.** Mail is shown as plain text: no HTML, no scripts, no remote
-  images, so no tracking pixels. Large conversations and deeply nested MIME parts show a limited preview.
+  images, so no tracking pixels. "Original" beside an HTML message shows it as
+  it was designed, inside a sandboxed frame served with its own rules: no
+  scripts, no forms, no fonts or styles from outside; its pictures load over
+  https (`/api/original` in `server/index.ts`).
+  Large conversations and deeply nested MIME parts show a limited preview.
   Parsing limits the response bytes, MIME depth, part count and decoded text
   (`server/mailLimits.ts` and `server/gmail.ts`).
-- **Who it is from.** The sender's address is shown beside the name, read from
-  the header as it was sent, so an address hidden in an encoded name is not
-  believed. "(not verified)" appears when Gmail could not tie the mail to the
-  domain it claims. Lookalike domains written in other alphabets are shown in
+- **Who it is from.** The list shows the sender's name; an open message shows
+  the address beside it, read from the header as it was sent, so an address
+  hidden in an encoded name is not believed. "(not verified)" appears when
+  Gmail could not tie the mail to the domain it claims, and only senders Gmail
+  did confirm get their logo: a forged "PayPal" gets a plain letter. Lookalike domains written in other alphabets are shown in
   their encoded form (`xn--...`). The reply form lists every destination. If the target message or addresses change,
   sending pauses with the draft intact for another review.
 - **Links.** Only web and mailto links work. A link whose words name one site
@@ -133,7 +141,7 @@ Found a hole? Please open an issue.
 | `Enter` / `Esc` | Open / back |
 | `E` | Archive |
 | `!` | Spam |
-| `U` | Mark unread |
+| `U` | Mark read (moves to the next thread) or unread |
 | `R` | Reply |
 | `C` | Write |
 | `/` | Search (uses Gmail's search syntax) |
@@ -147,6 +155,7 @@ Found a hole? Please open an issue.
 ```
 server/index.ts     routes, request checks, background tagging
 server/gmail.ts     Gmail as a mailbox: list, read, label, send
+server/logos.ts     senders' logos, fetched and cached for confirmed senders only
 server/google.ts    Google sign-in and access tokens
 server/secrets.ts   where sign-in keys are kept (macOS Keychain, or the database)
 server/claude.ts    calls to the Claude CLI
@@ -160,8 +169,8 @@ tests/              hostile mail, pushed through the Gmail layer
 
 ## Not there yet
 
-- Rich HTML rendering and inline images. HTML mail is shown as text with its links kept.
 - Opening or sending attachments (their names are listed).
+- A frame for the original layout that grows with its content; it has a fixed height.
 - Drafts saved to Gmail, signatures, CC and BCC.
 - A login for using it from a phone over a network.
 

@@ -17,7 +17,15 @@ export interface Message {
   readonly address?: string
   /** Gmail's DMARC verdict for the displayed From domain. */
   readonly authentication?: 'pass' | 'fail' | 'unknown'
+  /**
+   * The sender's site, e.g. "example.com", when Gmail confirmed the sender. The
+   * interface shows that site's logo; unconfirmed senders get a plain letter,
+   * so a borrowed name never comes with the real company's picture.
+   */
+  readonly logo?: string
   readonly partial?: boolean
+  /** The sender wrote this message as a web page, which can be shown on request. */
+  readonly html?: boolean
   readonly inInbox?: boolean
   readonly unread?: boolean
   readonly mine: boolean

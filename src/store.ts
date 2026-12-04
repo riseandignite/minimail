@@ -30,6 +30,11 @@ export interface State {
   readonly query: string | null
   /** Threads on screen; null while the first load of a view is in flight. */
   readonly list: ThreadList | null
+  /**
+   * Unread inbox threads for the accounts shown. Every view's answer carries it, so it
+   * is kept apart from the list and holds steady while another view loads.
+   */
+  readonly unread: { readonly account: string; readonly count: number } | null
   readonly cursor: number
   readonly screen: Screen
   readonly draft: Draft
@@ -41,7 +46,8 @@ export type Action =
   | { type: 'view'; view: View }
   | { type: 'account'; account: string }
   | { type: 'query'; query: string | null }
-  | { type: 'list'; list: ThreadList | null }
+  /** `fresh` when the list comes from the server, not from memory. */
+  | { type: 'list'; list: ThreadList | null; fresh: boolean }
   | { type: 'cursor'; delta: number; max: number }
   | { type: 'screen'; screen: Screen }
   | { type: 'acted'; account: string; id: string; action: ThreadAction }
@@ -54,6 +60,7 @@ export const initialState = (): State => ({
   account: 'all',
   query: null,
   list: null,
+  unread: null,
   cursor: 0,
   screen: { kind: 'list' },
   draft: { account: '', to: '', subject: '', body: '' },
@@ -110,14 +117,26 @@ export const reduce = (state: State, action: Action): State => {
       return { ...state, account: action.account, cursor: 0 }
     case 'query':
       return { ...state, query: action.query, cursor: 0 }
-    case 'list':
-      return { ...state, list: action.list }
+    case 'list': {
+      // A list from memory may be older than the count already shown for these accounts.
+      const known = state.unread?.account === state.account
+      const keep = known && (!action.fresh || action.list === null)
+      return {
+        ...state,
+        list: action.list,
+        unread: keep ? state.unread : action.list && { account: state.account, count: action.list.unread },
+      }
+    }
     case 'cursor':
       return { ...state, cursor: Math.max(0, Math.min(action.max, state.cursor + action.delta)) }
     case 'screen':
       return { ...state, screen: action.screen }
-    case 'acted':
-      return { ...state, list: applyAction(state, action.account, action.id, action.action) }
+    case 'acted': {
+      const list = applyAction(state, action.account, action.id, action.action)
+      const change = list && state.list ? list.unread - state.list.unread : 0
+      const unread = state.unread && { ...state.unread, count: Math.max(0, state.unread.count + change) }
+      return { ...state, list, unread }
+    }
     case 'draft':
       return { ...state, draft: action.draft }
     case 'toast':

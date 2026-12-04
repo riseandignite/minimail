@@ -13,6 +13,7 @@ import { HOME } from './db'
 
 const FAST_MODEL = process.env.MINIMAIL_MODEL_FAST ?? 'haiku'
 const WRITING_MODEL = process.env.MINIMAIL_MODEL_WRITING ?? 'sonnet'
+const DRAFT_MODEL = process.env.MINIMAIL_MODEL_DRAFT ?? 'haiku'
 const TIMEOUT_MS = 120_000
 
 const findBinary = (): string | null => {
@@ -204,9 +205,10 @@ export const summarize = (thread: string): Promise<string> =>
     thread,
   )
 
+// Drafts use the fast model: a reply should appear while you are still looking at the thread.
 export const draft = (thread: string, notes: string, name: string | null): Promise<string> =>
   run(
-    WRITING_MODEL,
+    DRAFT_MODEL,
     [
       'Write the body of the reply the user will send to this email thread, based on their notes.',
       'Match the language and tone of the thread. Keep it short. Plain text only: no subject line, no markdown, no placeholders.',

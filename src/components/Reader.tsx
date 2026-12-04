@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { disguisedHost, segments, type Segment } from '../../shared/links'
-import type { Thread, ThreadAction } from '../../shared/types'
+import type { Message, Thread, ThreadAction } from '../../shared/types'
 import { api, ChangedReply, errorText } from '../api'
 import { formatFull, snippet } from '../format'
-import { Sender } from './Sender'
+import { Avatar, NOT_VERIFIED, unverified } from './Sender'
 import { Grow } from './Grow'
 import { Header, type HeaderProps, type Tool } from './Header'
 
@@ -48,6 +48,27 @@ const Body = ({ text }: { readonly text: string }) => (
   </p>
 )
 
+// Whether HTML mail opens the way its sender laid it out. The last choice of
+// Original or Text is kept, so the next message opens the same way.
+const ORIGINAL_KEY = 'minimail:original'
+const originalWanted = (): boolean => {
+  try {
+    return localStorage.getItem(ORIGINAL_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+/** What stands after the name: the address, a warning when unconfirmed, and the account. */
+const senderLine = (message: Message, accountLabel: string): string =>
+  [
+    message.address && message.address !== message.from ? message.address : '',
+    unverified(message) ? NOT_VERIFIED : '',
+    `${message.mine ? 'from' : 'to'} ${accountLabel}`,
+  ]
+    .filter((part) => part !== '')
+    .join(' ')
+
 export const Reader = ({ thread, accountLabel, header, onAct, onReply }: Props) => {
   const last = thread.messages[thread.messages.length - 1]
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(last ? [last.id] : []))
@@ -56,6 +77,18 @@ export const Reader = ({ thread, accountLabel, header, onAct, onReply }: Props) 
   const [busy, setBusy] = useState<'drafting' | 'sending' | null>(null)
   const [note, setNote] = useState<string | null>(null)
   const [summary, setSummary] = useState<Summary>({ status: 'idle' })
+  // HTML messages are shown the way their sender laid them out, in place of the plain text.
+  const [original, setOriginal] = useState(originalWanted)
+  const showsOriginal = (message: Message): boolean => original && message.html === true
+
+  const toggleOriginal = () => {
+    try {
+      localStorage.setItem(ORIGINAL_KEY, original ? '0' : '1')
+    } catch {
+      // Private windows may refuse storage; the choice then lasts until the page closes.
+    }
+    setOriginal(!original)
+  }
 
   const firstName = thread.who.split(' ')[0] ?? ''
   // A message sent from this screen is new to `open`; show it expanded.
@@ -112,13 +145,29 @@ export const Reader = ({ thread, accountLabel, header, onAct, onReply }: Props) 
           isOpen(message.id) ? (
             <section key={message.id} className="msg">
               <div className="msg-head">
-                <Sender message={message} />
-                <span className="to">
-                  {message.mine ? 'from' : 'to'} {accountLabel}
-                </span>
+                <Avatar name={message.from} logo={message.logo} />
+                <span className="name">{message.from}</span>
+                <span className="to">{senderLine(message, accountLabel)}</span>
+                {message.html && (
+                  <button type="button" aria-pressed={original} onClick={toggleOriginal}>
+                    {original ? 'Text' : 'Original'}
+                  </button>
+                )}
                 <span className="when">{formatFull(message.at)}</span>
               </div>
-              <Body text={message.body} />
+              {showsOriginal(message) ? (
+                // The frame is a foreign site to Minimail: no scripts, no forms, and the
+                // server sends the same rules with the page itself (see /api/original).
+                <iframe
+                  className="original"
+                  title={`Original message from ${message.from}`}
+                  sandbox="allow-popups allow-popups-to-escape-sandbox"
+                  referrerPolicy="no-referrer"
+                  src={api.originalUrl(thread.account, thread.id, message.id)}
+                />
+              ) : (
+                <Body text={message.body} />
+              )}
               {message.attachments.length > 0 && (
                 <p className="attached">Attached: {message.attachments.join(', ')}</p>
               )}
@@ -130,7 +179,9 @@ export const Reader = ({ thread, accountLabel, header, onAct, onReply }: Props) 
               className="msg folded"
               onClick={() => setOpen(new Set([...open, message.id]))}
             >
-              <Sender message={message} />
+              <Avatar name={message.from} logo={message.logo} />
+              <span className="name">{message.from}</span>
+              {unverified(message) && <span className="to">{NOT_VERIFIED}</span>}
               <span className="snippet">{snippet(message.body)}</span>
               <span className="when">{formatFull(message.at)}</span>
             </button>
@@ -147,6 +198,7 @@ export const Reader = ({ thread, accountLabel, header, onAct, onReply }: Props) 
           >
             {/* Same heading as a message, so the reply reads as the next one in the thread. */}
             <div className="msg-head">
+              <Avatar name="You" />
               <span className="name">You</span>
               <span className="to">
                 from {accountLabel}

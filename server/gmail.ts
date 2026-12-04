@@ -4,6 +4,7 @@
 import type { Message, Thread, ThreadAction, ThreadList, View } from '../shared/types'
 import { accountRow, aiRow, db } from './db'
 import { MailLimit, LIMITED_BODY } from './mailLimits'
+import { logoDomain } from './logos'
 import { gmail } from './google'
 import { checkReplyTarget } from './mailbox'
 import type { Mailbox, NewMail } from './mailbox'
@@ -68,21 +69,70 @@ const header = (part: GmailPart | undefined, name: string): string =>
 const headers = (part: GmailPart | undefined, name: string): string[] =>
   (part?.headers ?? []).filter((candidate) => candidate.name.toLowerCase() === name.toLowerCase()).map((h) => h.value)
 
+/**
+ * An Authentication-Results value with its comments and quoted strings taken
+ * out. Both can hold text the sender chose (Gmail quotes a bounce address that
+ * contains "="), so a ";" or "dmarc=pass" inside one must never be read as a
+ * verdict. Null when either is left open, or the value is otherwise malformed.
+ */
+const bareResults = (results: string): string | null => {
+  let bare = ''
+  let depth = 0
+  let quoted = false
+  for (let index = 0; index < results.length; index++) {
+    const char = results[index]
+    if (char === '\\') {
+      // A backslash only means something inside a comment or a quoted string.
+      if (!quoted && depth === 0) return null
+      index++
+    } else if (quoted) {
+      if (char === '"') quoted = false
+    } else if (depth > 0) {
+      if (char === '(') depth++
+      else if (char === ')') depth--
+    } else if (char === '(') {
+      depth = 1
+      bare += ' '
+    } else if (char === '"') {
+      quoted = true
+      // Stands in for the quoted text, and can never equal a domain.
+      bare += '?'
+    } else if (char === ')') return null
+    else bare += char
+  }
+  return quoted || depth > 0 ? null : bare
+}
+
+/** The one value of `name=` in a clause; null when it is missing or given twice. */
+const property = (clause: string, name: string): string | null => {
+  const found = clause.split(/\s+/).filter((word) => word.startsWith(`${name}=`))
+  return found.length === 1 ? (found[0] as string).slice(name.length + 1) : null
+}
+
 // Only consume the receiving service's first result. An absent, ambiguous or
 // unfamiliar result cannot authenticate the address shown in the reader.
 const senderAuthentication = (results: string, address: string): Message['authentication'] => {
   const [local, domain, extra] = address.toLowerCase().split('@')
   if (!local || !domain || extra !== undefined || results.length > 5000 || !/^\s*mx\.google\.com\s*;/i.test(results)) return 'unknown'
-  // Remove complete comments first. Unsupported nested comments or quoted
-  // strings make the result ambiguous, so avoid interpreting their contents.
-  const value = results.replace(/\([^()]*\)/g, ' ')
-  if (/[()"\\]/.test(value)) return 'unknown'
-  const verdicts = value.toLowerCase().split(';').filter((clause) => /^\s*dmarc\s*=/.test(clause))
-  if (verdicts.length !== 1) return 'unknown'
-  const verdict = verdicts[0]!
-  if (/^\s*dmarc\s*=\s*fail\b/.test(verdict)) return 'fail'
-  const authors = [...verdict.matchAll(/(?:^|\s)header\.from=([^\s]+)/g)]
-  return /^\s*dmarc\s*=\s*pass\b/.test(verdict) && authors.length === 1 && authors[0]?.[1] === domain ? 'pass' : 'unknown'
+  const value = bareResults(results)
+  if (value === null) return 'unknown'
+  const clauses = value.toLowerCase().split(';').map((clause) => clause.trim())
+  const verdicts = clauses.filter((clause) => /^dmarc\s*=/.test(clause))
+  if (verdicts.length > 1) return 'unknown'
+  const verdict = verdicts[0]
+  if (verdict !== undefined) {
+    if (/^dmarc\s*=\s*fail\b/.test(verdict)) return 'fail'
+    if (!/^dmarc\s*=\s*pass\b/.test(verdict)) return 'unknown'
+    // Gmail names the domain whose policy it applied: the sender's own, or the
+    // organisation above it (mail.shop.example is covered by shop.example).
+    const policy = property(verdict, 'header.from')
+    const covered = policy !== null && policy.includes('.') && (policy === domain || domain.endsWith(`.${policy}`))
+    return covered ? 'pass' : 'unknown'
+  }
+  // A domain that publishes no policy gets no DMARC verdict. A valid signature
+  // by exactly the sender's domain is the same proof a policy would have asked for.
+  const signed = clauses.some((clause) => /^dkim\s*=\s*pass\b/.test(clause) && property(clause, 'header.i') === `@${domain}`)
+  return signed ? 'pass' : 'unknown'
 }
 
 const receivedAuthentication = (payload: GmailPart, address: string): Message['authentication'] => {
@@ -114,10 +164,13 @@ const decodeBody = (part: GmailPart): string => {
 interface BodyParts { preferred: GmailPart; plain?: GmailPart }
 interface PartBudget { parts: number; bytes: number }
 
+const isHtml = (part: GmailPart): boolean => part.mimeType?.toLowerCase() === 'text/html'
+
 // Visit each accessible MIME node once. Recursion stops before descending past
 // the depth limit. Only multipart/alternative may replace a plain body with HTML.
-const readMessage = (root: GmailPart, isReply: boolean, budget: PartBudget) => {
-  const attachments: string[] = []
+// Attachment names are added to `attachments` as they are met, so the ones found
+// before a limit is hit are kept.
+const findBody = (root: GmailPart, budget: PartBudget, attachments: string[]): BodyParts | undefined => {
   const visit = (part: GmailPart, depth: number, allowBody: boolean): BodyParts | undefined => {
     if (depth > 32 || ++budget.parts > 2048) throw new MailLimit()
     const type = part.mimeType?.toLowerCase() ?? ''
@@ -146,9 +199,13 @@ const readMessage = (root: GmailPart, isReply: boolean, budget: PartBudget) => {
     }
     return selected
   }
+  return visit(root, 0, true)
+}
 
+const readMessage = (root: GmailPart, isReply: boolean, budget: PartBudget) => {
+  const attachments: string[] = []
   try {
-    const selected = visit(root, 0, true)
+    const selected = findBody(root, budget, attachments)
     if (!selected) return { body: '', attachments }
     const render = (part: GmailPart): string => {
       if (!part.body?.data && part.body?.attachmentId) throw new MailLimit()
@@ -156,15 +213,63 @@ const readMessage = (root: GmailPart, isReply: boolean, budget: PartBudget) => {
       if (bytes > 2_000_000 || bytes > budget.bytes) throw new MailLimit()
       budget.bytes -= bytes
       const decoded = decodeBody(part)
-      if (part.mimeType?.toLowerCase() === 'text/html') return htmlToText(decoded, isReply)
+      if (isHtml(part)) return htmlToText(decoded, isReply)
       return isReply ? stripQuoted(decoded) : cleanPlain(decoded)
     }
     const body = render(selected.preferred) || (selected.plain ? render(selected.plain) : '')
-    return { body, attachments }
+    return { body, attachments, ...(isHtml(selected.preferred) ? { html: true } : {}) }
   } catch (error) {
     if (!(error instanceof MailLimit)) throw error
     return { body: LIMITED_BODY, partial: true, attachments }
   }
+}
+
+// Pictures a message carries inside itself and shows with "cid:" addresses.
+// SVG is left out: it is a document, not a picture, and can hold more than shapes.
+const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
+const MAX_INLINE_IMAGES = 12
+const MAX_INLINE_BYTES = 6_000_000
+const MAX_ORIGINAL_BYTES = 2_000_000
+
+/** The message's own pictures, by the Content-ID its page refers to them with. */
+const inlineImages = (root: GmailPart): Map<string, GmailPart> => {
+  const found = new Map<string, GmailPart>()
+  let seen = 0
+  const visit = (part: GmailPart, depth: number): void => {
+    if (depth > 32 || ++seen > 2048) return
+    const id = header(part, 'Content-ID').trim().replace(/^<|>$/g, '')
+    if (id !== '' && IMAGE_TYPES.has(part.mimeType?.toLowerCase() ?? '')) found.set(id, part)
+    for (const child of part.parts ?? []) visit(child, depth + 1)
+  }
+  visit(root, 0)
+  return found
+}
+
+const CID = /cid:([^"'\s>)]{1,200})/gi
+
+/** Replace "cid:" addresses with the pictures themselves, within the limits above. */
+const withInlineImages = async (account: string, messageId: string, root: GmailPart, html: string): Promise<string> => {
+  const images = inlineImages(root)
+  const wanted = new Set([...html.matchAll(CID)].map((match) => match[1] as string))
+  const embedded = new Map<string, string>()
+  let room = MAX_INLINE_BYTES
+  for (const id of wanted) {
+    const image = images.get(id)
+    if (!image || embedded.size >= MAX_INLINE_IMAGES) continue
+    const attachment = image.body?.attachmentId
+    const data =
+      image.body?.data ??
+      (attachment
+        ? await gmail<{ data?: string }>(account, `/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachment)}`)
+            .then((answer) => answer.data, () => undefined)
+        : undefined)
+    if (!data) continue
+    const bytes = Buffer.from(data, 'base64url')
+    if (bytes.length > room) continue
+    room -= bytes.length
+    embedded.set(id, `data:${image.mimeType?.toLowerCase()};base64,${bytes.toString('base64')}`)
+  }
+  return html.replace(CID, (address, id: string) => embedded.get(id) ?? address)
 }
 
 const limitedThread = (id: string): StoredThread => ({
@@ -220,6 +325,11 @@ const replyTarget = (stored: StoredThread): StoredMessage | undefined => {
 const replyRecipients = (target: StoredMessage): string[] =>
   parseAddresses(target.mine ? target.to : target.replyTo).map((address) => address.email)
 
+const withLogo = (address: string, authentication: Message['authentication']): { logo?: string } => {
+  const logo = logoDomain(address, authentication)
+  return logo ? { logo } : {}
+}
+
 const toThread = (account: string, stored: StoredThread): Thread => {
   const has = (label: string): boolean => stored.messages.some((message) => message.labels.includes(label))
   const other = stored.messages.findLast((message) => !message.mine)
@@ -241,12 +351,14 @@ const toThread = (account: string, stored: StoredThread): Thread => {
     inInbox: has('INBOX'),
     inSpam: has('SPAM') && !has('INBOX'),
     ...(tag ? { tag } : {}),
-    messages: stored.messages.map(({ id, from, fromEmail, authentication, partial, labels, mine, at, body, attachments }) => ({
+    messages: stored.messages.map(({ id, from, fromEmail, authentication, partial, html, labels, mine, at, body, attachments }) => ({
       id,
       from: mine ? 'You' : from,
       ...(mine || fromEmail === '' ? {} : { address: fromEmail }),
       ...(authentication ? { authentication } : {}),
+      ...withLogo(mine ? '' : fromEmail, authentication),
       ...(partial ? { partial } : {}),
+      ...(html ? { html } : {}),
       inInbox: labels.includes('INBOX') && !labels.includes('SPAM') && !labels.includes('TRASH'),
       unread: labels.includes('UNREAD'),
       mine,
@@ -348,6 +460,15 @@ export const gmailbox: Mailbox = {
   async thread(account, id) {
     const hit = cached(account, id)
     return toThread(account, hit ? hit.thread : await load(account, id))
+  },
+
+  async original(account, id, messageId) {
+    const raw = await gmail<GmailMessage & { threadId?: string }>(account, `/messages/${encodeURIComponent(messageId)}?format=full`)
+    if (raw.threadId !== id || !raw.payload) return null
+    const part = findBody(raw.payload, { parts: 0, bytes: 0 }, [])?.preferred
+    const data = part?.body?.data
+    if (!part || !isHtml(part) || !data || data.length * 3 / 4 > MAX_ORIGINAL_BYTES) return null
+    return withInlineImages(account, messageId, raw.payload, decodeBody(part))
   },
 
   async act(account, id, action) {

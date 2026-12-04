@@ -58,6 +58,13 @@ db.exec(`
     summary TEXT,
     PRIMARY KEY (account, thread)
   );
+  -- Senders' logos (logos.ts). A row without data records that a site has none.
+  CREATE TABLE IF NOT EXISTS logos (
+    domain TEXT PRIMARY KEY,
+    type TEXT,
+    data BLOB,
+    fetched_at INTEGER NOT NULL
+  );
 `)
 
 export const kv = {
@@ -76,10 +83,12 @@ export const kv = {
 }
 
 // The parser produces both the cached thread and the input to cached AI results.
+// Raise this whenever a cached thread would come out differently if read again.
+const PARSER_VERSION = '3'
 export const upgradeMailCache = db.transaction(() => {
-  if (kv.get('mail_parser_version') === '2') return
+  if (kv.get('mail_parser_version') === PARSER_VERSION) return
   db.exec('DELETE FROM threads; DELETE FROM ai')
-  kv.set('mail_parser_version', '2')
+  kv.set('mail_parser_version', PARSER_VERSION)
 })
 upgradeMailCache()
 

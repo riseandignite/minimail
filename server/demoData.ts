@@ -27,6 +27,8 @@ export interface Message {
   readonly mine: boolean
   readonly at: number
   readonly body: string
+  /** The message as its sender laid it out, for the "Original" view. */
+  readonly original?: string
 }
 
 export interface Thread {
@@ -57,6 +59,7 @@ interface Draft {
   hours: number
   body: string
   mine?: boolean
+  original?: string
 }
 
 const thread = (
@@ -82,8 +85,34 @@ const thread = (
     mine: message.mine ?? false,
     at: hoursAgo(message.hours),
     body: message.body,
+    ...(message.original ? { original: message.original } : {}),
   })),
 })
+
+// A newsletter the way such mail is usually built: a table, inline styles and a
+// picture carried inside the message.
+const MASTHEAD =
+  'data:image/svg+xml;utf8,' +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="560" height="120"><rect width="560" height="120" fill="#1f3a2e"/>' +
+      '<text x="32" y="72" font-family="Georgia,serif" font-size="34" fill="#f3efe4">Fieldnotes Weekly</text></svg>',
+  )
+
+const NEWSLETTER = `
+<table width="100%" cellpadding="0" cellspacing="0" style="background:#f3efe4"><tr><td align="center" style="padding:24px 12px">
+  <table width="560" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;font-family:Georgia,serif;color:#222222">
+    <tr><td><img src="${MASTHEAD}" width="560" alt="Fieldnotes Weekly" style="display:block;width:100%"></td></tr>
+    <tr><td style="padding:28px 32px 8px">
+      <p style="margin:0;font:12px Helvetica,Arial,sans-serif;letter-spacing:1px;color:#777777">ISSUE 212</p>
+      <h1 style="margin:6px 0 14px;font-size:28px;line-height:1.2">The quiet web</h1>
+      <p style="margin:0 0 14px;font-size:16px;line-height:1.6">This week: small sites that refuse to grow, a font made from ferry timetables, and why nobody agrees on what a homepage is for.</p>
+      <p style="margin:0 0 22px"><a href="https://fieldnotes.example/212" style="display:inline-block;padding:10px 18px;background:#1f3a2e;color:#ffffff;text-decoration:none;font:14px Helvetica,Arial,sans-serif">Read the issue</a></p>
+    </td></tr>
+    <tr><td style="padding:16px 32px 28px;border-top:1px solid #e6e1d3;font:12px Helvetica,Arial,sans-serif;color:#888888">
+      You get this because you signed up at fieldnotes.example. <a href="https://fieldnotes.example/unsubscribe" style="color:#888888">Unsubscribe</a>
+    </td></tr>
+  </table>
+</td></tr></table>`
 
 export const THREADS: readonly Thread[] = [
   thread(
@@ -292,6 +321,7 @@ export const THREADS: readonly Thread[] = [
         from: 'Fieldnotes Weekly',
         hours: 9,
         body: 'This week: small sites that refuse to grow, a font made from ferry timetables, and why nobody agrees on what a homepage is for.',
+        original: NEWSLETTER,
       },
     ],
     { reason: 'Newsletter' },

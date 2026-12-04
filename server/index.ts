@@ -17,6 +17,7 @@ import { claudeStatus, confirmJunk, draft, summarize, tagThreads, type TagInput 
 import { DEMO, accountRows, aiRow, autoSpamEnabled, db, kv, tagMailEnabled, saveSummary, saveTag, toAccount } from './db'
 import { demoAccounts, demoMailbox } from './demo'
 import { gmailbox } from './gmail'
+import { logo } from './logos'
 import { finishSignIn, forget, googleClient, revoke, signInUrl } from './google'
 import { ReplyChanged, type Mailbox } from './mailbox'
 import { CLIENT_SECRET, moveOldSecrets, secrets } from './secrets'
@@ -128,9 +129,55 @@ const text = (fields: Record<string, unknown>, name: string): string => {
  */
 const threadId = (fields: Record<string, unknown>): string => {
   const id = text(fields, 'id')
-  if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new Refusal('Unknown thread.', 400)
+  if (!MAIL_ID.test(id)) throw new Refusal('Unknown thread.', 400)
   return id
 }
+
+const MAIL_ID = /^[A-Za-z0-9_-]{1,64}$/
+
+// --- The original of a message ------------------------------------------------
+
+/**
+ * Mail is shown as plain text. On request, one message can be shown the way
+ * its sender laid it out, and that is a web page written by a stranger. These
+ * rules are sent with it, so they hold wherever it is opened: no scripts, no
+ * forms, no access to Minimail (it is treated as a foreign site), and no fonts
+ * or styles from the network. Pictures load over https, as in any mail client.
+ */
+const originalRules = (images: boolean): string =>
+  [
+    'sandbox allow-popups allow-popups-to-escape-sandbox',
+    "default-src 'none'",
+    "style-src 'unsafe-inline'",
+    `img-src data:${images ? ' https:' : ''}`,
+    'font-src data:',
+    "form-action 'none'",
+    "frame-ancestors 'self'",
+  ].join('; ')
+
+const escapeHtml = (value: string): string =>
+  value.replace(/[&<>"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[char] ?? char)
+
+const originalPage = (content: string, images: boolean, status = 200): Response =>
+  new Response(
+    '<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light">' +
+      // Links open in a new tab; the frame itself never leaves Minimail.
+      '<base target="_blank">' +
+      '<style>html{background:#fff;color:#000;font:14px/1.5 system-ui,sans-serif}' +
+      'body{margin:0;overflow-wrap:anywhere}img{max-width:100%;height:auto}</style></head><body>' +
+      content +
+      '</body></html>',
+    {
+      status,
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Security-Policy': originalRules(images),
+        'Referrer-Policy': 'no-referrer',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    },
+  )
 
 const knownAccount = (id: string): string => {
   if (!accounts().some((account) => account.id === id)) throw new Refusal('Unknown account.', 400)
@@ -309,6 +356,44 @@ const server = Bun.serve({
           ...(failed.length > 0 ? { problem: failed.join(' ') } : {}),
         }
         return json(list)
+      }),
+    },
+
+    // One message as its sender laid it out, for the frame in the reader.
+    '/api/original': {
+      GET: async (request) => {
+        const url = new URL(request.url)
+        try {
+          check(request, false)
+          const account = knownAccount(url.searchParams.get('account') ?? '')
+          const id = url.searchParams.get('id') ?? ''
+          const message = url.searchParams.get('message') ?? ''
+          if (!MAIL_ID.test(id) || !MAIL_ID.test(message)) throw new Refusal('Unknown message.', 400)
+          const html = await mailbox.original(account, id, message)
+          if (html === null) return originalPage('<p>This message has no original layout to show.</p>', false, 404)
+          // A page may carry its own rules in <meta> tags (refresh, encoding). Ours are the only ones.
+          return originalPage(html.replace(/<meta\b[^>]*>/gi, ''), true)
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          return originalPage(`<p>The original could not be loaded. ${escapeHtml(message)}</p>`, false, error instanceof Refusal ? error.status : 500)
+        }
+      },
+    },
+
+    // A sender's logo, by site name. See logos.ts for when one is shown.
+    '/api/logo/:site': {
+      GET: api(async (_request, url) => {
+        const found = await logo(decodeURIComponent(url.pathname.slice('/api/logo/'.length)).toLowerCase())
+        if (!found) return new Response(null, { status: 404, headers: { 'Cache-Control': 'private, max-age=86400' } })
+        // The cast only narrows the buffer type; the bytes are sent as they are.
+        return new Response(found.data as Uint8Array<ArrayBuffer>, {
+          headers: {
+            'Content-Type': found.type,
+            'X-Content-Type-Options': 'nosniff',
+            // A logo is not mail: the browser may keep it.
+            'Cache-Control': 'private, max-age=604800',
+          },
+        })
       }),
     },
 

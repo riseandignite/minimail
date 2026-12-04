@@ -38,6 +38,10 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     return Response.json({ id: 'sent' })
   }
   if (path.endsWith('/modify') && path.startsWith('/threads/')) return Response.json({})
+  if (path === '/messages/t0-page') {
+    const page = '<meta http-equiv="refresh" content="0;url=https://evil.example/"><script>steal()</script><p>Hello</p>'
+    return Response.json({ id: 't0-page', threadId: 't0', payload: { mimeType: 'text/html', body: { data: Buffer.from(page).toString('base64url') } } })
+  }
   if (!/^\/threads\/t\d+$/.test(path)) throw new Error('Unexpected Gmail path')
   const id = path.split('/').at(-1)
   if (flag('limited') && id === 't0') {

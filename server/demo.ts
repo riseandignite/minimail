@@ -42,9 +42,15 @@ const IN_SPAM = new Set(['s2', 's5', 's7'])
 const addressOf = (name: string): string =>
   `${name.toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^\.|\.$/g, '')}@example.com`
 
+// The demo's stand-in for asking Gmail for a message again: its original layout, by message id.
+const ORIGINALS = new Map(
+  THREADS.flatMap((thread) => thread.messages.flatMap((message) => (message.original ? [[message.id, message.original] as const] : []))),
+)
+
 const fromDemo = (thread: DemoThread): Thread => {
-  const messages = thread.messages.map((message) => ({
+  const messages = thread.messages.map(({ original, ...message }) => ({
     ...message,
+    ...(original ? { html: true } : {}),
     ...(message.mine ? {} : { address: message.address ?? addressOf(message.from), authentication: message.unverified ? 'fail' as const : 'pass' as const, inInbox: thread.place === 'inbox' || thread.place === 'screened', unread: thread.unread }),
     attachments: [],
   }))
@@ -124,6 +130,10 @@ export const demoMailbox: Mailbox = {
   async thread(account, id) {
     const found = threads.find((thread) => thread.account === account && thread.id === id)
     return found ? withTag(found) : null
+  },
+
+  async original(_account, _id, messageId) {
+    return ORIGINALS.get(messageId) ?? null
   },
 
   async act(_account, id, action) {

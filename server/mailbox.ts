@@ -25,6 +25,11 @@ export interface Mailbox {
   /** Threads for one account in one view, or matching a search when `query` is set. */
   list(account: string, view: View, query: string): Promise<ThreadList>
   thread(account: string, id: string): Promise<Thread | null>
+  /**
+   * One message as its sender wrote it, as HTML, with the pictures it carries
+   * put in place. Null when the message was sent as plain text or is too large.
+   */
+  original(account: string, id: string, messageId: string): Promise<string | null>
   act(account: string, id: string, action: ThreadAction): Promise<void>
   fileJunk(account: string, id: string, messageId: string, allowed: () => boolean): Promise<void>
   send(account: string, mail: NewMail): Promise<void>

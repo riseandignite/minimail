@@ -6,7 +6,7 @@ const KEYS: readonly (readonly [string, string])[] = [
   ['Esc', 'Back'],
   ['E', 'Archive'],
   ['!', 'Spam'],
-  ['U', 'Mark unread'],
+  ['U', 'Mark read or unread'],
   ['R', 'Reply'],
   ['C', 'Write'],
   ['/', 'Search'],

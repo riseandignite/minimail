@@ -9,6 +9,8 @@ import { Settings } from './components/Settings'
 import { ThreadList } from './components/ThreadList'
 import { initialState, listKey, reduce, type Screen } from './store'
 
+const VIEWS: readonly View[] = ['inbox', 'spam', 'sent']
+
 const EMPTY: Readonly<Record<View, string>> = {
   inbox: 'Inbox is clear.',
   spam: 'No spam.',
@@ -56,11 +58,33 @@ export const App = () => {
       cache.current.set(askedKey, result)
     } catch (error) {
       const shown = latest.current.list
-      result = { threads: shown?.threads ?? [], unread: shown?.unread ?? 0, problem: errorText(error) }
+      const count = latest.current.unread?.count ?? shown?.unread ?? 0
+      result = { threads: shown?.threads ?? [], unread: count, problem: errorText(error) }
     }
     // Ignore the answer if the user has moved to another view meanwhile.
-    if (listKey(latest.current) === askedKey) dispatch({ type: 'list', list: result })
+    if (listKey(latest.current) === askedKey) dispatch({ type: 'list', list: result, fresh: true })
+    if (asked.query === null) void prefetch(asked.account)
   }, [])
+
+  // Load the other views once in the background, so switching to them shows mail at once.
+  const prefetching = useRef(new Set<string>())
+  const prefetch = async (account: string) => {
+    const missing = VIEWS.map((view) => ({ view, key: listKey({ view, account, query: null }) })).filter(
+      ({ key }) => !cache.current.has(key) && !prefetching.current.has(key),
+    )
+    await Promise.all(
+      missing.map(async ({ view, key }) => {
+        prefetching.current.add(key)
+        try {
+          const result = await api.threads(view, account, '')
+          if (!result.problem && !cache.current.has(key)) cache.current.set(key, result)
+        } catch {
+          // The view loads as usual when it is opened.
+        }
+        prefetching.current.delete(key)
+      }),
+    )
+  }
 
   const setApp = useCallback((next: AppState) => dispatch({ type: 'app', app: next }), [])
 
@@ -76,7 +100,7 @@ export const App = () => {
 
   // Show a view from memory at once, then ask the server for the current one.
   useEffect(() => {
-    dispatch({ type: 'list', list: cache.current.get(key) ?? null })
+    dispatch({ type: 'list', list: cache.current.get(key) ?? null, fresh: false })
     const timer = setTimeout(() => void refresh(), key.endsWith('|') ? 0 : SEARCH_DELAY_MS)
     return () => clearTimeout(timer)
   }, [key, accounts.length, refresh])
@@ -229,7 +253,14 @@ export const App = () => {
         Enter: () => screen.kind === 'list' && target && open(target),
         e: () => target?.inInbox && perform(target, 'archive'),
         '!': () => target && !target.inSpam && perform(target, 'spam'),
-        u: () => target && perform(target, screen.kind === 'list' && target.unread ? 'read' : 'unread'),
+        u: () => {
+          if (!target) return
+          // In the list, marking read moves on to the next thread, so J is not needed between them.
+          if (screen.kind === 'list' && target.unread) {
+            perform(target, 'read')
+            dispatch({ type: 'cursor', delta: 1, max: threads.length - 1 })
+          } else perform(target, 'unread')
+        },
         r: () => document.getElementById('reply')?.focus(),
         c: () => go({ kind: 'compose' }),
         '/': () => {
@@ -260,7 +291,7 @@ export const App = () => {
 
   const header: HeaderProps = {
     current: (screen.kind === 'list' || screen.kind === 'thread') && !searching ? view : null,
-    unread: list?.unread ?? 0,
+    unread: state.unread?.count ?? 0,
     onView: selectView,
   }
 
@@ -331,6 +362,7 @@ export const App = () => {
                   cursor={cursor}
                   accountLabels={mixed ? new Map(accounts.map((account) => [account.id, account.label])) : null}
                   onOpen={open}
+                  onToggleRead={(thread) => void act(thread, thread.unread ? 'read' : 'unread')}
                 />
               )}
             </>
