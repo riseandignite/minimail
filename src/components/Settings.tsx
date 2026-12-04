@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { Account, AccountRemoval, AppState } from '../../shared/types'
-import { api, errorText } from '../api'
+import { api, errorText, type SettingsChange } from '../api'
 import { GmailGuide } from './GmailGuide'
 import { Grow } from './Grow'
 import { Header, type HeaderProps } from './Header'
@@ -166,12 +166,13 @@ export const Settings = ({ app, header, onApp }: Props) => {
       setRemoveError(errorText(error))
     }
   }
-  const change = async (values: { tagMail?: boolean; autoSpam?: boolean }) => onApp(await api.saveSettings(values))
+  const change = async (values: SettingsChange) => onApp(await api.saveSettings(values))
 
   return (
     <>
       <Header {...header} tools={[]} />
       <div className="settings">
+
         {/* Claude comes first: the Accounts section can run long while the Gmail guide is open. */}
         <section>
           <h2>Claude</h2>
@@ -267,6 +268,40 @@ export const Settings = ({ app, header, onApp }: Props) => {
             </>
           )}
         </section>
+
+        {settings.openIn && (
+          <section>
+            <h2>Mac app</h2>
+            <Switch
+              label="Open in your browser"
+              on={settings.openIn === 'browser'}
+              onChange={(browser) => void change({ openIn: browser ? 'browser' : 'window' })}
+            />
+            <p className="faint">
+              {settings.openIn === 'browser'
+                ? 'Minimail opens as a tab in your default browser. The app keeps running in the Dock: click its icon for a new tab, and quit it to stop Minimail.'
+                : 'Minimail opens in its own window. To open it once in your browser, choose View › Open in Browser.'}
+            </p>
+            <p className="faint">
+              In a browser, extensions allowed on every site can read your mail, and the browser keeps some
+              shortcuts, like ⌘W and ⌘L, for itself.
+            </p>
+            {settings.startAtLogin !== undefined && (
+              <>
+                <Switch
+                  label="Start when you log in"
+                  on={settings.startAtLogin}
+                  onChange={(startAtLogin) => void change({ startAtLogin })}
+                />
+                <p className="faint">
+                  Minimail starts quietly, with no window or tab, so {settings.openIn === 'browser'
+                    ? 'a bookmark or pinned tab of this page works'
+                    : 'your mail is ready'} as soon as you log in. Its Dock icon opens it.
+                </p>
+              </>
+            )}
+          </section>
+        )}
       </div>
     </>
   )

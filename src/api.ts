@@ -2,7 +2,7 @@
 
 import { displayedReplyTarget } from '../shared/types'
 import type { Draft } from './store'
-import type { AccountRemoval, AppState, Attachment, OutgoingFile, Thread, ThreadAction, ThreadList, View } from '../shared/types'
+import type { AccountRemoval, AppState, Attachment, OpenIn, OutgoingFile, Thread, ThreadAction, ThreadList, View } from '../shared/types'
 
 export class ChangedReply extends Error {
   constructor(message: string, readonly thread: Thread) { super(message) }
@@ -22,6 +22,8 @@ const send = <T>(path: string, body: unknown, method = 'POST'): Promise<T> =>
 export interface SettingsChange {
   readonly tagMail?: boolean
   readonly autoSpam?: boolean
+  readonly openIn?: OpenIn
+  readonly startAtLogin?: boolean
   readonly googleClientId?: string
   readonly googleClientSecret?: string
 }

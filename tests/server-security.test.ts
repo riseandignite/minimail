@@ -14,7 +14,7 @@ const until = async (ready: () => boolean) => {
   throw new Error('Timed out waiting for fixture')
 }
 
-const withServer = async (run: (dir: string, origin: string) => Promise<void>) => {
+const withServer = async (run: (dir: string, origin: string) => Promise<void>, extraEnv: Record<string, string> = {}) => {
   const dir = mkdtempSync(join(tmpdir(), 'minimail-routes-'))
   const cli = join(dir, 'fixture-cli')
   writeFileSync(cli, '#!' + process.execPath + '\n' + [
@@ -29,6 +29,7 @@ const withServer = async (run: (dir: string, origin: string) => Promise<void>) =
     env: {
       PATH: process.env.PATH, HOME: dir, MINIMAIL_TEST_HOME: dir, MINIMAIL_HOME: dir, MINIMAIL_KEYCHAIN: '0',
       GOOGLE_CLIENT_ID: 'fixture', GOOGLE_CLIENT_SECRET: 'fixture', CLAUDE_BIN: cli, PORT: '0', NODE_ENV: 'production',
+      ...extraEnv,
     },
     stdout: 'pipe', stderr: 'pipe',
   })
@@ -192,3 +193,20 @@ test('a logo is never fetched for a name that is not a plain site', () => withSe
     expect((await request(origin, 'logo/' + name)).status).toBe(404)
   }
 }))
+
+test('only the Mac app offers, and keeps, where Minimail opens', async () => {
+  await withServer(async (_dir, origin) => {
+    const state: AppState = await (await request(origin, 'settings', { openIn: 'browser' }, 'PUT')).json()
+    expect(state.settings.openIn).toBeUndefined()
+  })
+  await withServer(async (_dir, origin) => {
+    const before: AppState = await (await request(origin, 'state')).json()
+    expect(before.settings.openIn).toBe('window')
+    const nonsense: AppState = await (await request(origin, 'settings', { openIn: 'elsewhere' }, 'PUT')).json()
+    expect(nonsense.settings.openIn).toBe('window')
+    const after: AppState = await (await request(origin, 'settings', { openIn: 'browser' }, 'PUT')).json()
+    expect(after.settings.openIn).toBe('browser')
+    const read: AppState = await (await request(origin, 'state')).json()
+    expect(read.settings.openIn).toBe('browser')
+  }, { MINIMAIL_APP: '1' })
+})

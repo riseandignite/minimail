@@ -97,6 +97,9 @@ export interface ThreadList {
 
 export type ThreadAction = 'archive' | 'spam' | 'inbox' | 'read' | 'unread'
 
+/** Where the Mac app shows Minimail. Either way the app runs the server. */
+export type OpenIn = 'window' | 'browser'
+
 export interface Settings {
   /** True when the server is showing invented mail instead of Gmail. */
   readonly demo: boolean
@@ -109,6 +112,10 @@ export interface Settings {
   readonly tagMail: boolean
   /** Move an individually confirmed unread incoming message into Spam. */
   readonly autoSpam: boolean
+  /** Only in the Mac app: whether it shows Minimail in its own window or in the default browser. */
+  readonly openIn?: OpenIn
+  /** Only in the Mac app: whether it starts, quietly, when you log in. */
+  readonly startAtLogin?: boolean
   /** Set when the last Gmail sign-in failed. */
   readonly authError?: string
   /** Set when the last background call to Claude failed. */

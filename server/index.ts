@@ -9,6 +9,7 @@ import {
   TAGS,
   type Account,
   type AppState,
+  type OpenIn,
   type Thread,
   type ThreadAction,
   type ThreadList,
@@ -67,9 +68,36 @@ let aiError: string | undefined
  * will not sign in inside an app's web view, so the app sends the sign-in to
  * the default browser and listens here to bring its own window back after it.
  */
-const signInListeners = new Set<() => void>()
-export const onSignInFinished = (listener: () => void): void => {
+const signInListeners = new Set<() => boolean>()
+/**
+ * The listener returns true when it showed the result in the app's own window,
+ * so the browser tab that carried the sign-in can say so. False lets the tab
+ * show the result itself, as it does when Minimail opens in the browser.
+ */
+export const onSignInFinished = (listener: () => boolean): void => {
   signInListeners.add(listener)
+}
+
+/** Set by desktop/main.ts: only the Mac app can choose where Minimail opens. */
+const IN_APP = process.env.MINIMAIL_APP === '1'
+
+/** Where the Mac app shows Minimail: its own window, or a tab in the default browser. */
+export const openIn = (): OpenIn => (kv.get('open_in') === 'browser' ? 'browser' : 'window')
+
+const openInListeners = new Set<(place: OpenIn) => void>()
+/** The setting can change from any page, so the app listens here to move Minimail there. */
+export const onOpenInChanged = (listener: (place: OpenIn) => void): void => {
+  openInListeners.add(listener)
+}
+
+/** What only the Mac app can change, handed to the server by desktop/main.ts. */
+export interface AppControls {
+  readonly startsAtLogin: () => boolean
+  readonly setStartsAtLogin: (on: boolean) => void
+}
+let appControls: AppControls | null = null
+export const connectApp = (controls: AppControls): void => {
+  appControls = controls
 }
 
 // --- Requests ---------------------------------------------------------------
@@ -361,6 +389,8 @@ const state = async (): Promise<AppState> => {
       secretsIn: secrets.place(),
       tagMail: tagMailEnabled(),
       autoSpam: kv.flag('auto_spam', false),
+      ...(IN_APP ? { openIn: openIn() } : {}),
+      ...(appControls ? { startAtLogin: appControls.startsAtLogin() } : {}),
       ...(setupError ? { authError: setupError } : {}),
       ...(aiError ? { aiError } : {}),
     },
@@ -383,6 +413,13 @@ export const server = Bun.serve({
         if (typeof fields.autoSpam === 'boolean' && fields.autoSpam !== kv.flag('auto_spam', false)) taggingGeneration++
         if (typeof fields.tagMail === 'boolean') kv.set('tag_mail', fields.tagMail ? '1' : '0')
         if (typeof fields.autoSpam === 'boolean') kv.set('auto_spam', fields.autoSpam ? '1' : '0')
+        if (appControls && typeof fields.startAtLogin === 'boolean') appControls.setStartsAtLogin(fields.startAtLogin)
+        const place = fields.openIn
+        if (IN_APP && (place === 'window' || place === 'browser') && place !== openIn()) {
+          kv.set('open_in', place)
+          // After the answer goes out, so the page that asked hears back before its window may close.
+          setTimeout(() => openInListeners.forEach((listener) => listener(place)), 0)
+        }
         if (typeof fields.googleClientId === 'string' && typeof fields.googleClientSecret === 'string') {
           secrets.set(CLIENT_SECRET, fields.googleClientSecret.trim())
           kv.set('google_client_id', fields.googleClientId.trim())
@@ -630,8 +667,9 @@ export const server = Bun.serve({
         } catch (error) {
           authError = error instanceof Error ? error.message : String(error)
         }
-        if (signInListeners.size > 0) {
-          for (const listener of signInListeners) listener()
+        // Every listener runs; any one of them may have shown the result.
+        const shownInApp = [...signInListeners].map((listener) => listener()).includes(true)
+        if (shownInApp) {
           // The browser tab only carried the sign-in; the result shows in the app.
           return new Response(
             '<!doctype html><meta charset="utf-8"><title>Minimail</title>' +

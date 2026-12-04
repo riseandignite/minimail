@@ -5,6 +5,7 @@
 import { join } from 'node:path'
 import Electrobun, { ApplicationMenu, BrowserWindow, PATHS, Utils, type ApplicationMenuItemConfig } from 'electrobun/main'
 import type * as Server from '../server/index'
+import { keepLoginItemCurrent, setStartsAtLogin, startedAtLogin, startsAtLogin } from './loginItem'
 
 // The app keeps its own port so it can run beside `bun dev` (8787).
 const PORT = process.env.MINIMAIL_APP_PORT ?? '8790'
@@ -14,6 +15,8 @@ const ORIGIN = `http://127.0.0.1:${PORT}`
 process.env.PORT = PORT
 process.env.MINIMAIL_HOST = '127.0.0.1'
 process.env.NODE_ENV = 'production'
+// Lets the server offer the app's own settings, such as opening in the browser.
+process.env.MINIMAIL_APP = '1'
 
 /**
  * The server is not bundled with this file: it imports the interface as
@@ -108,10 +111,56 @@ const showWindow = (path = '/'): BrowserWindow => {
   return window
 }
 
-started.onSignInFinished(() => showWindow('/#settings'))
+// --- Starting at login -----------------------------------------------------
 
-// Closing the window keeps Minimail running, as Mac apps do; the Dock icon brings it back.
-Electrobun.events.on('reopen', () => showWindow())
+/** The executable macOS starts the app with, inside the .app bundle. */
+const LAUNCHER = join(PATHS.RESOURCES_FOLDER, '..', 'MacOS', 'launcher')
+
+/**
+ * Only the installed copy (in /Applications or ~/Applications, where `bun run
+ * app` puts it) offers starting at login or touches the login agent: a build
+ * run from build/ must not point your login at itself.
+ */
+const INSTALLED = /\/Applications\/[^/]+\.app\//.test(LAUNCHER)
+
+if (INSTALLED) {
+  started.connectApp({
+    startsAtLogin,
+    setStartsAtLogin: (on) => setStartsAtLogin(on, LAUNCHER),
+  })
+  keepLoginItemCurrent(LAUNCHER)
+}
+
+// --- Where Minimail opens --------------------------------------------------
+
+/** A tab in the default browser. The app still runs the server, so there is one writer to the mail. */
+const openInBrowser = (path = '/'): void => {
+  Utils.openExternal(ORIGIN + path)
+}
+
+/** Show Minimail where the user chose: the app's window, or the browser. */
+const present = (): void => {
+  if (started.openIn() === 'browser') openInBrowser()
+  else showWindow()
+}
+
+// In browser mode the sign-in tab is Minimail itself, so it shows the result there.
+started.onSignInFinished(() => {
+  if (started.openIn() === 'browser') return false
+  showWindow('/#settings')
+  return true
+})
+
+started.onOpenInChanged((place) => {
+  if (place === 'window') return void showWindow()
+  // The setting was changed from settings, so land there, where it can be changed back.
+  openInBrowser('/#settings')
+  mainWindow?.close()
+})
+
+// Closing the window keeps Minimail running, as Mac apps do; the Dock icon
+// brings it back, or opens a new browser tab in browser mode.
+Electrobun.events.on('reopen', present)
 
 // --- Menus -------------------------------------------------------------------
 
@@ -145,6 +194,7 @@ const menu: ApplicationMenuItemConfig[] = [
     label: 'View',
     submenu: [
       { label: 'Reload', action: 'reload', accelerator: 'r' },
+      { label: 'Open in Browser', action: 'browser' },
       { type: 'divider' },
       { role: 'toggleFullScreen' },
     ],
@@ -168,6 +218,9 @@ ApplicationMenu.on('application-menu-clicked', (event) => {
   const action = (event as { data: { action: string } }).data.action
   if (action === 'reload') mainWindow?.webview.executeJavascript('location.reload()')
   if (action === 'show') showWindow()
+  if (action === 'browser') openInBrowser()
 })
 
-showWindow()
+// Started at login, Minimail only runs the server, so a browser tab or bookmark
+// works; it opens a window or tab when you open the app or click its Dock icon.
+if (!startedAtLogin()) present()

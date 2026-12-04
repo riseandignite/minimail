@@ -36,7 +36,28 @@ webkit, not a bundled chromium.
 - closing the window keeps minimail running. the dock icon brings it back.
 - google sign-in opens in your default browser, then comes back to the app.
 - links in mail open in your browser. only web and mailto links leave the app.
-- the app and `bun start` share accounts and mail (`~/.minimail`).
+- the app and `bun start` share accounts and mail (`~/.minimail`). don't run
+  both on your real mail at once: the database expects one writer.
+
+### app or browser
+
+the app always runs the server; you choose where you look at it.
+
+- view › open in browser opens http://127.0.0.1:8790 in your default
+  browser, once. the window stays as it was.
+- settings › mac app › open in your browser makes the browser the place
+  minimail opens: at launch and from the dock icon you get a browser tab
+  instead of the window, and google sign-in finishes in that tab. turn it off
+  to get the window back. window › minimail (⌘0) shows the window either way.
+- settings › mac app › start when you log in starts minimail quietly at login,
+  with no window or tab, so a bookmark or pinned tab of http://127.0.0.1:8790
+  works after a restart. it is a launchd agent,
+  `~/Library/LaunchAgents/app.minimail.desktop.plist`, listed under login items
+  in system settings. only the installed app (in an applications folder) offers
+  it, so a build run from `build/` never takes over your login.
+
+in a browser, extensions allowed on every site can read your mail, and some
+shortcuts (⌘W, ⌘L) belong to the browser. the app's window runs no extensions.
 
 `bun run app:dev` builds and opens it with logs in the terminal.
 
@@ -76,8 +97,9 @@ it.
 bun start
 ```
 
-open http://localhost:8787 for your real mail. this is also the way to work on
-minimail: `bun dev` reloads as you edit.
+open http://localhost:8787 for your real mail, without the app. if you have the
+app, use its browser mode instead (above), so one program writes your mail.
+`bun dev` is the way to work on minimail: it reloads as you edit.
 
 ## claude
 
