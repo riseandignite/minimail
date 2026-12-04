@@ -95,7 +95,8 @@ bun start
 ```
 
 open the link it prints. the link works once and gives that browser the key to
-minimail; after that, plain http://127.0.0.1:8787 opens it. if you have the app,
+minimail; after that, plain http://127.0.0.1:8787 opens it until the server
+stops. each start prints a new link. if you have the app,
 use its browser mode instead, so only one program writes your mail: the app and
 `bun start` share `~/.minimail`, and the database expects one writer.
 
@@ -119,7 +120,8 @@ for one permission, `gmail.modify`: read, send and label mail.
 
 summaries, drafts and tags call `claude -p` on your machine, so there is no api
 key. run `claude` once to sign in. every call runs with no tools, no mcp
-servers, no settings, in an empty folder (`server/claude.ts`).
+servers, no settings, in an empty folder (`server/claude.ts`). demo mail never
+reaches claude: its summaries and drafts are stand-ins.
 
 - **summaries** keep every number, date and name as written, and say what the
   sender wants from you.
@@ -134,11 +136,11 @@ servers, no settings, in an empty folder (`server/claude.ts`).
 ## agents
 
 with minimail running and an account connected, turn on settings › agents › let
-agents use your mail. it shows a key and the lines to paste, with your address
-and key filled in. for [claude code](https://claude.com/claude-code):
+agents use your mail. it shows the lines to paste, with the paths on your mac
+filled in. for [claude code](https://claude.com/claude-code), with the app:
 
 ```bash
-claude mcp add --scope user --transport http minimail http://127.0.0.1:8790/mcp --header "Authorization: Bearer <key>"
+claude mcp add --scope user minimail -- "/Applications/Minimail.app/Contents/MacOS/bun" "/Applications/Minimail.app/Contents/Resources/app/server/mcpStdio.js" --socket "/Users/you/.minimail/agents-8790.sock"
 ```
 
 `--scope user` makes it available in every project. the code tab of the claude
@@ -149,8 +151,8 @@ for codex, in `~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.minimail]
-url = "http://127.0.0.1:8790/mcp"
-http_headers = { "Authorization" = "Bearer <key>" }
+command = "/Applications/Minimail.app/Contents/MacOS/bun"
+args = ["/Applications/Minimail.app/Contents/Resources/app/server/mcpStdio.js", "--socket", "/Users/you/.minimail/agents-8790.sock"]
 ```
 
 claude asks before each tool call. to let it read without asking but still ask
@@ -165,15 +167,22 @@ the tools: `list_accounts`, `search_threads` (gmail search syntax),
 inbox, read, unread). sending happens at once, from the account you name, with
 its signature. no attachments yet.
 
-it is an mcp server (streamable http, json answers, no sessions) inside
-minimail's own server, so it works only while minimail runs; "start when you log
-in" keeps it there. claude.ai on the web or phone cannot reach it, since it
-listens on your mac alone.
+the agent starts `server/mcpStdio.ts`, a small mcp server over stdio, which
+passes each message to minimail's own server through a unix socket in
+`~/.minimail`. so it works only while minimail runs; "start when you log in"
+keeps it there. claude.ai on the web or phone cannot reach it.
 
-- turning it off forgets the key. turning it on again makes a new one, which
-  locks out every agent that had the old one.
-- the key is checked on every request. requests a browser marks as coming from
-  a page, minimail's own included, are refused, so a web page cannot use it.
+- there is no key. the socket and its folder are open to your mac account
+  alone, and the command refuses a socket that is not yours or sits in a folder
+  other users can open, so no other user can stand in for minimail.
+- turning it off locks every agent out at once.
+- `reply_to_thread` needs the recipient and message `read_thread` showed. if
+  the thread changed since, nothing is sent.
+- an account's short name works only while no other account has it; otherwise
+  use the address.
+- versions before this one took agents at `http://127.0.0.1:8790/mcp` with a
+  key. that address now only says to add minimail again, and the old key is
+  deleted.
 - mail is written by strangers. an agent with your shell that reads it can be
   talked into sending or forwarding things. the tools tell the agent to treat
   mail as data, which helps but is not a wall: watch what it sends.
@@ -233,9 +242,10 @@ built for one person on their own computer.
   for, so no other program can sit there and collect visits to
   `http://localhost:8787`. if one already does, minimail will not start beside
   it with real mail.
-- every request needs a key, made once per install and kept with the sign-in
-  keys (`server/lock.ts`). the app hands it to each window or tab it opens; from
-  a terminal, the server prints a link that works once. without it, other users
+- every request needs a key. the server makes a new one each time it starts and
+  never saves it (`server/lock.ts`), so a key a browser kept stops working when
+  minimail quits. the app hands it to each window or tab it opens; from a
+  terminal, the server prints a link that works once. without it, other users
   of this computer and programs that cannot read your files get nothing from the
   port. a browser that shows "minimail is locked" was not opened that way yet.
   demo mail has no key.
@@ -243,12 +253,11 @@ built for one person on their own computer.
   press it on keeps working; every other browser and window is locked until you
   open minimail in it again.
 
-**not covered yet**: a program running as you can read the key, the keychain
-items and the unencrypted database, so it can read your mail. a browser keeps
-the key for minimail's address, so while minimail is not running, another
-program that takes its port can read it from a bookmark or pinned tab you open:
-on a mac you share, keep minimail running ("start when you log in"), and lock
-other browsers if you think that happened. the app is not signed or notarized:
+**not covered yet**: a program running as you can read the keychain items and
+the unencrypted database, and can use the agents' socket, so it can read your
+mail. while minimail is not running, another program that takes its port gets
+the page you open from a bookmark, and whatever you type into it; the key it
+finds there no longer works. the app is not signed or notarized:
 build it yourself. on a stolen, unlocked mac, remove
 accounts in settings, or revoke at https://myaccount.google.com/permissions.
 
@@ -291,7 +300,8 @@ you. some places to start:
 server/mailbox.ts   what a mail source must do. gmail.ts and demo.ts implement it
 server/gmail.ts     gmail: list, read, label, send
 server/claude.ts    the one place a model is called, and how it is fenced in
-server/mcp.ts       agents' way in: the /mcp endpoint, its key and its tools
+server/mcp.ts       agents' way in: their socket and its tools
+server/mcpStdio.ts  the command an agent runs, which talks to that socket
 server/search.ts    search as you type, by the start of a word
 server/text.ts      html email to plain text, and back to raw mail
 server/index.ts     routes, request checks, background tagging

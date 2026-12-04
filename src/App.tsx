@@ -18,12 +18,9 @@ const EMPTY: Readonly<Record<View, string>> = {
 }
 
 const REFRESH_MS = 30_000
-// While Claude is still tagging what is on screen, check back sooner.
 const REFRESH_WHILE_TAGGING_MS = 8_000
 const SEARCH_DELAY_MS = 250
 
-// Actions that finish with a thread. Taken in the reader, they go on to the
-// thread below, as Superhuman does; read and unread go back to the list.
 const DONE: ReadonlySet<ThreadAction> = new Set(['archive', 'spam', 'inbox'])
 
 const isTyping = (target: EventTarget | null): boolean =>
@@ -31,13 +28,10 @@ const isTyping = (target: EventTarget | null): boolean =>
 
 export const App = () => {
   const [state, dispatch] = useReducer(reduce, undefined, initialState)
-  // The row cursor only shows once the keyboard is in use, so it never
-  // appears on a phone or while pointing with a mouse.
   const [keys, setKeys] = useState(false)
   const [sending, setSending] = useState(false)
   const listScroll = useRef(0)
   const cache = useRef(new Map<string, Listing>())
-  // Async work reads the newest state through this, not a stale closure.
   const latest = useRef(state)
   latest.current = state
 
@@ -50,17 +44,10 @@ export const App = () => {
   const openThread = screen.kind === 'thread' ? screen.thread : undefined
   const labelOf = (id: string): string => accounts.find((account) => account.id === id)?.label ?? id
 
-  // --- Loading --------------------------------------------------------------
-
-  // Orders thread actions against list fetches. Each action is kept, by thread,
-  // with the tick at which the server finished it (null while in flight). A list
-  // asked for before that tick cannot show it, so the action is laid over it.
   const clock = useRef(0)
   const pending = useRef(new Map<string, PendingAction & { readonly done: number | null }>())
-  // Tick of the newest list put on screen; an older answer arriving late is dropped.
   const shownAt = useRef(0)
 
-  /** Tell the server about an action, keeping it visible until a list fetched after it lands. */
   const sendAction = async (account: string, id: string, action: ThreadAction): Promise<void> => {
     const key = `${account}:${id}`
     const entry = { account, id, action, done: null }
@@ -68,7 +55,6 @@ export const App = () => {
     try {
       await api.act(account, id, action)
     } finally {
-      // A newer action on the same thread replaces this one; leave that alone.
       if (pending.current.get(key) === entry) pending.current.set(key, { ...entry, done: ++clock.current })
     }
   }
@@ -85,14 +71,12 @@ export const App = () => {
       const unseen = [...pending.current.values()].filter((step) => step.done === null || step.done > askedAt)
       result = withPending(answer, asked, unseen)
       cache.current.set(askedKey, result)
-      // Actions finished before this list was asked for are in it now.
       for (const [key, step] of pending.current) if (step.done !== null && step.done < askedAt) pending.current.delete(key)
     } catch (error) {
       const shown = latest.current.list
       const count = latest.current.unread?.count ?? shown?.unread ?? 0
       result = { threads: shown?.threads ?? [], unread: count, problem: errorText(error) }
     }
-    // Ignore the answer if the user has moved to another view meanwhile.
     if (listKey(latest.current) === askedKey) {
       shownAt.current = askedAt
       dispatch({ type: 'list', list: result, fresh: true })
@@ -100,7 +84,6 @@ export const App = () => {
     if (asked.query === null) void prefetch(asked.account)
   }, [])
 
-  // Load the other views once in the background, so switching to them shows mail at once.
   const prefetching = useRef(new Set<string>())
   const prefetch = async (account: string) => {
     const missing = VIEWS.map((view) => ({ view, key: listKey({ view, account, query: null }) })).filter(
@@ -113,7 +96,6 @@ export const App = () => {
           const result = await api.threads(view, account, '')
           if (!result.problem && !cache.current.has(key)) cache.current.set(key, result)
         } catch {
-          // The view loads as usual when it is opened.
         }
         prefetching.current.delete(key)
       }),
@@ -122,7 +104,6 @@ export const App = () => {
 
   const setApp = useCallback((next: AppState) => dispatch({ type: 'app', app: next }), [])
 
-  // Set when the server refuses this browser for want of the key; says how to get in.
   const [locked, setLocked] = useState<string | null>(null)
   const loadApp = useCallback(
     () =>
@@ -140,18 +121,13 @@ export const App = () => {
 
   useEffect(() => {
     void loadApp()
-    // Google sends the browser back to /#settings after a sign-in.
     if (location.hash === '#settings') {
       history.replaceState(null, '', location.pathname)
       history.pushState(null, '')
       dispatch({ type: 'screen', screen: { kind: 'settings' } })
     }
-    // The Mac app sends its open window to /#settings instead. Only the part
-    // after # changes, so the page does not reload: without this the new
-    // account would not show until the next reload.
     const onHash = () => {
       if (location.hash !== '#settings') return
-      // The jump already added a history entry; it becomes the settings screen's.
       history.replaceState(null, '', location.pathname)
       dispatch({ type: 'screen', screen: { kind: 'settings' } })
       window.scrollTo(0, 0)
@@ -161,7 +137,6 @@ export const App = () => {
     return () => window.removeEventListener('hashchange', onHash)
   }, [loadApp])
 
-  // Show a view from memory at once, then ask the server for the current one.
   useEffect(() => {
     dispatch({ type: 'list', list: cache.current.get(key) ?? null, fresh: false })
     const timer = setTimeout(() => void refresh(), key.endsWith('|') ? 0 : SEARCH_DELAY_MS)
@@ -196,10 +171,6 @@ export const App = () => {
     return () => clearTimeout(timer)
   }, [state.toast])
 
-  // --- Navigation -----------------------------------------------------------
-
-  // Screens other than the list sit on one browser history entry, so the
-  // browser's back button and the phone's back swipe return to the list.
   const go = (next: Screen) => {
     if (screen.kind === 'list') {
       listScroll.current = window.scrollY
@@ -223,8 +194,6 @@ export const App = () => {
     if (screen.kind !== 'list') back()
     dispatch({ type: 'view', view: next })
   }
-
-  // --- Actions --------------------------------------------------------------
 
   const act = async (thread: Thread, action: ThreadAction, done?: { text: string; undo: ThreadAction }) => {
     dispatch({ type: 'acted', account: thread.account, id: thread.id, action })
@@ -255,21 +224,17 @@ export const App = () => {
     if (thread.unread) void act(thread, 'read')
   }
 
-  /** The thread `offset` rows from this one in the list, if the list holds both. */
   const neighbor = (thread: Thread, offset: number): Thread | undefined => {
     const index = indexOf(threads, thread.account, thread.id)
     return index === -1 ? undefined : threads[index + offset]
   }
 
-  /** Open a thread from inside another, keeping the list cursor on it for when you go back. */
   const openFromReader = (thread: Thread) => {
     open(thread)
     dispatch({ type: 'cursorOn', account: thread.account, id: thread.id })
   }
 
-  /** The named actions a person takes on a thread, from a key or a word in the reader. */
   const perform = (thread: Thread, action: ThreadAction) => {
-    // Picked before acting: the action may take this thread out of the list.
     const next = screen.kind === 'thread' && DONE.has(action) ? neighbor(thread, 1) : undefined
     if (screen.kind === 'thread' && !next) back()
     if (action === 'archive') void act(thread, 'archive', { text: 'Archived', undo: 'inbox' })
@@ -312,8 +277,6 @@ export const App = () => {
     void refresh()
   }
 
-  // --- Keyboard -------------------------------------------------------------
-
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -325,7 +288,6 @@ export const App = () => {
       if (isTyping(event.target) || event.metaKey || event.ctrlKey || event.altKey) return
 
       const target = openThread ?? (screen.kind === 'list' ? threads[cursor] : undefined)
-      // In the list J and K move the cursor; in a thread they open the next or previous one.
       const move = (offset: number) => {
         if (screen.kind === 'list') dispatch({ type: 'cursor', delta: offset, max: threads.length - 1 })
         const next = openThread && neighbor(openThread, offset)
@@ -339,7 +301,6 @@ export const App = () => {
         '!': () => target && !target.inSpam && perform(target, 'spam'),
         u: () => {
           if (!target) return
-          // In the list, marking read moves on to the next thread, so J is not needed between them.
           if (screen.kind === 'list' && target.unread) {
             perform(target, 'read')
             dispatch({ type: 'cursor', delta: 1, max: threads.length - 1 })
@@ -370,8 +331,6 @@ export const App = () => {
       window.removeEventListener('pointerdown', onPointer)
     }
   })
-
-  // --- Screens --------------------------------------------------------------
 
   const header: HeaderProps = {
     current: (screen.kind === 'list' || screen.kind === 'thread') && !searching ? view : null,

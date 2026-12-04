@@ -1,7 +1,4 @@
 {
-  // Electrobun's types are not in node_modules: `bunx electrobun prepare`
-  // puts them in .hutch/devkit. (Its own tsconfig there uses baseUrl, which
-  // TypeScript 7 no longer accepts, so the two paths are named here.)
   "compilerOptions": {
     "target": "ESNext",
     "lib": ["ESNext", "DOM"],

@@ -1,11 +1,8 @@
-// Gmail as a Mailbox: listing, reading, labelling and sending through the
-// Gmail API, with fetched threads cached in SQLite.
-
 import type { Attachment, Message, Thread, ThreadAction, ThreadList, View } from '../shared/types'
 import { accountRow, aiRow, db } from './db'
 import { MailLimit, LIMITED_BODY } from './mailLimits'
 import { logoDomain } from './logos'
-import { gmail, gmailUpload } from './google'
+import { gmail, GmailError, gmailUpload } from './google'
 import { checkReplyTarget } from './mailbox'
 import { isPlainQuery, matchesQuery, words } from './search'
 import type { AttachmentFile, Mailbox, NewMail } from './mailbox'
@@ -49,12 +46,9 @@ interface GmailThread {
   messages?: GmailMessage[]
 }
 
-/** A message as cached: what the interface shows, plus what a reply needs. */
 interface StoredMessage extends Message {
   readonly fromEmail: string
-  /** The Reply-To header (or From), as sent. */
   readonly replyTo: string
-  /** The To header, as sent. */
   readonly to: string
   readonly rfcId: string
   readonly references: string
@@ -70,16 +64,9 @@ interface StoredThread {
 const header = (part: GmailPart | undefined, name: string): string =>
   part?.headers?.find((candidate) => candidate.name.toLowerCase() === name.toLowerCase())?.value ?? ''
 
-/** Every value of a header that appears more than once. */
 const headers = (part: GmailPart | undefined, name: string): string[] =>
   (part?.headers ?? []).filter((candidate) => candidate.name.toLowerCase() === name.toLowerCase()).map((h) => h.value)
 
-/**
- * An Authentication-Results value with its comments and quoted strings taken
- * out. Both can hold text the sender chose (Gmail quotes a bounce address that
- * contains "="), so a ";" or "dmarc=pass" inside one must never be read as a
- * verdict. Null when either is left open, or the value is otherwise malformed.
- */
 const bareResults = (results: string): string | null => {
   let bare = ''
   let depth = 0
@@ -87,7 +74,6 @@ const bareResults = (results: string): string | null => {
   for (let index = 0; index < results.length; index++) {
     const char = results[index]
     if (char === '\\') {
-      // A backslash only means something inside a comment or a quoted string.
       if (!quoted && depth === 0) return null
       index++
     } else if (quoted) {
@@ -100,7 +86,6 @@ const bareResults = (results: string): string | null => {
       bare += ' '
     } else if (char === '"') {
       quoted = true
-      // Stands in for the quoted text, and can never equal a domain.
       bare += '?'
     } else if (char === ')') return null
     else bare += char
@@ -108,14 +93,11 @@ const bareResults = (results: string): string | null => {
   return quoted || depth > 0 ? null : bare
 }
 
-/** The one value of `name=` in a clause; null when it is missing or given twice. */
 const property = (clause: string, name: string): string | null => {
   const found = clause.split(/\s+/).filter((word) => word.startsWith(`${name}=`))
   return found.length === 1 ? (found[0] as string).slice(name.length + 1) : null
 }
 
-// Only consume the receiving service's first result. An absent, ambiguous or
-// unfamiliar result cannot authenticate the address shown in the reader.
 const senderAuthentication = (results: string, address: string): Message['authentication'] => {
   const [local, domain, extra] = address.toLowerCase().split('@')
   if (!local || !domain || extra !== undefined || results.length > 5000 || !/^\s*mx\.google\.com\s*;/i.test(results)) return 'unknown'
@@ -128,21 +110,15 @@ const senderAuthentication = (results: string, address: string): Message['authen
   if (verdict !== undefined) {
     if (/^dmarc\s*=\s*fail\b/.test(verdict)) return 'fail'
     if (!/^dmarc\s*=\s*pass\b/.test(verdict)) return 'unknown'
-    // Gmail names the domain whose policy it applied: the sender's own, or the
-    // organisation above it (mail.shop.example is covered by shop.example).
     const policy = property(verdict, 'header.from')
     const covered = policy !== null && policy.includes('.') && (policy === domain || domain.endsWith(`.${policy}`))
     return covered ? 'pass' : 'unknown'
   }
-  // A domain that publishes no policy gets no DMARC verdict. A valid signature
-  // by exactly the sender's domain is the same proof a policy would have asked for.
   const signed = clauses.some((clause) => /^dkim\s*=\s*pass\b/.test(clause) && property(clause, 'header.i') === `@${domain}`)
   return signed ? 'pass' : 'unknown'
 }
 
 const receivedAuthentication = (payload: GmailPart, address: string): Message['authentication'] => {
-  // Gmail places its result after the inbound MX trace. Imported messages and
-  // other layouts without a recognizable receiving boundary remain unknown.
   let inbound = false
   for (const field of payload.headers ?? []) {
     const name = field.name.toLowerCase()
@@ -168,7 +144,6 @@ const decodeBody = (part: GmailPart): string => {
 
 interface BodyParts { preferred: GmailPart; plain?: GmailPart }
 
-// Gmail numbers each part by where it sits: "0", "1.2". Anything else is not a part id.
 export const PART_ID = /^\d{1,4}(?:\.\d{1,4}){0,31}$/
 
 const attachmentOf = (part: GmailPart): Attachment => ({
@@ -180,10 +155,6 @@ interface PartBudget { parts: number; bytes: number }
 
 const isHtml = (part: GmailPart): boolean => part.mimeType?.toLowerCase() === 'text/html'
 
-// Visit each accessible MIME node once. Recursion stops before descending past
-// the depth limit. Only multipart/alternative may replace a plain body with HTML.
-// Attachment names are added to `attachments` as they are met, so the ones found
-// before a limit is hit are kept.
 const findBody = (root: GmailPart, budget: PartBudget, attachments: Attachment[]): BodyParts | undefined => {
   const visit = (part: GmailPart, depth: number, allowBody: boolean): BodyParts | undefined => {
     if (depth > 32 || ++budget.parts > 2048) throw new MailLimit()
@@ -238,14 +209,12 @@ const readMessage = (root: GmailPart, isReply: boolean, budget: PartBudget) => {
   }
 }
 
-// Pictures a message carries inside itself and shows with "cid:" addresses.
-// SVG is left out: it is a document, not a picture, and can hold more than shapes.
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 const MAX_INLINE_IMAGES = 12
 const MAX_INLINE_BYTES = 6_000_000
 const MAX_ORIGINAL_BYTES = 2_000_000
+const MAX_ORIGINAL_RESPONSE = 10_000_000
 
-/** The message's own pictures, by the Content-ID its page refers to them with. */
 const inlineImages = (root: GmailPart): Map<string, GmailPart> => {
   const found = new Map<string, GmailPart>()
   let seen = 0
@@ -261,7 +230,6 @@ const inlineImages = (root: GmailPart): Map<string, GmailPart> => {
 
 const CID = /cid:([^"'\s>)]{1,200})/gi
 
-/** Replace "cid:" addresses with the pictures themselves, within the limits above. */
 const withInlineImages = async (account: string, messageId: string, root: GmailPart, html: string): Promise<string> => {
   const images = inlineImages(root)
   const wanted = new Set([...html.matchAll(CID)].map((match) => match[1] as string))
@@ -283,13 +251,17 @@ const withInlineImages = async (account: string, messageId: string, root: GmailP
     room -= bytes.length
     embedded.set(id, `data:${image.mimeType?.toLowerCase()};base64,${bytes.toString('base64')}`)
   }
-  return html.replace(CID, (address, id: string) => embedded.get(id) ?? address)
+  let size = html.length
+  return html.replace(CID, (address, id: string) => {
+    const picture = embedded.get(id)
+    if (picture === undefined || size + picture.length - address.length > MAX_ORIGINAL_RESPONSE) return address
+    size += picture.length - address.length
+    return picture
+  })
 }
 
-// Gmail will not send more than 25 MB, so no attachment of a real message is larger.
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
 
-/** The part with this id, if it is a file. Gives up past the same depth and count as findBody. */
 const filePart = (root: GmailPart, partId: string): GmailPart | undefined => {
   let seen = 0
   const visit = (part: GmailPart, depth: number): GmailPart | undefined => {
@@ -316,8 +288,6 @@ const toStored = (raw: GmailThread): StoredThread => {
   const delivered = (raw.messages ?? []).filter((message) => !message.labelIds?.includes('DRAFT'))
   const messages = delivered.map((message, index): StoredMessage => {
     const payload = message.payload ?? {}
-    // A message should have one From header with one address. With more, mail
-    // programs disagree about which is "the" sender, so all of it is shown.
     const fromHeaders = headers(payload, 'From')
     const from = parseAddress(fromHeaders.join(', '))
     const fromEmail = fromHeaders.length === 1 ? from.email : ''
@@ -342,18 +312,11 @@ const toStored = (raw: GmailThread): StoredThread => {
   return { id: raw.id, subject, messages }
 }
 
-/** The message a reply answers: the last one from someone else, or failing that the last one. */
 const replyTarget = (stored: StoredThread): StoredMessage | undefined => {
   const available = stored.messages.filter((message) => !message.labels.some((label) => ['SPAM', 'TRASH', 'DRAFT'].includes(label)))
   return available.findLast((message) => !message.mine) ?? available.at(-1)
 }
 
-/**
- * Every address a reply to that message goes to. Reply-To wins over From, as
- * the sender asked. The reader shows this list and the reply is sent to this
- * list, so the two cannot differ. An entry that could not be read as a plain
- * address comes back as '' (see parseAddress).
- */
 const replyRecipients = (target: StoredMessage): string[] =>
   parseAddresses(target.mine ? target.to : target.replyTo).map((address) => address.email)
 
@@ -366,7 +329,6 @@ const toThread = (account: string, stored: StoredThread): Thread => {
   const has = (label: string): boolean => stored.messages.some((message) => message.labels.includes(label))
   const other = stored.messages.findLast((message) => !message.mine)
   const target = replyTarget(stored)
-  // Every address the reply will go to, not only the first: a Reply-To header may hold several.
   const replyTo = target
     ? replyRecipients(target)
         .map((email) => email || '(unreadable address)')
@@ -410,18 +372,12 @@ const cached = (account: string, id: string): { historyId: string; thread: Store
   return row ? { historyId: row.history_id, thread: JSON.parse(row.json) as StoredThread } : null
 }
 
-// Loads of one version of a thread that are still on their way. Lists for
-// different views, or a refresh while the first load is running, often want
-// the same thread, and each fetch counts against the account's Gmail limit.
 const loading = new Map<string, Promise<StoredThread>>()
 
-/** Load one thread, from the cache when Gmail says it has not changed. */
 const load = async (account: string, id: string, historyId?: string): Promise<StoredThread> => {
   if (historyId === undefined) return fetchThread(account, id)
   const hit = cached(account, id)
   if (hit?.historyId === historyId) return hit.thread
-  // Only loads of a known version are shared: one without it (after a reply)
-  // must not get an answer that was asked for before the change.
   const key = JSON.stringify([account, id, historyId])
   const running = loading.get(key)
   if (running) return running
@@ -430,7 +386,6 @@ const load = async (account: string, id: string, historyId?: string): Promise<St
   return next
 }
 
-/** Fetch one thread from Gmail and keep it in the cache. */
 const fetchThread = async (account: string, id: string, historyId?: string): Promise<StoredThread> => {
   let stored: StoredThread
   let revision = historyId ?? ''
@@ -451,7 +406,25 @@ const fetchThread = async (account: string, id: string, historyId?: string): Pro
   return stored
 }
 
-/** Run `task` over `items`, at most `limit` at a time, keeping order. */
+const forgetThread = (account: string, id: string): void => {
+  db.run('DELETE FROM threads WHERE account = ? AND id = ?', [account, id])
+  db.run('DELETE FROM ai WHERE account = ? AND thread = ?', [account, id])
+}
+
+const current = async (account: string, id: string): Promise<StoredThread | null> => {
+  try {
+    const { historyId } = await gmail<{ historyId: string }>(account, `/threads/${encodeURIComponent(id)}?format=minimal&fields=historyId`)
+    return await load(account, id, historyId)
+  } catch (error) {
+    if (!(error instanceof GmailError) || error.status !== 404) throw error
+    forgetThread(account, id)
+    return null
+  }
+}
+
+const trashed = (thread: StoredThread): boolean =>
+  thread.messages.every((message) => message.labels.includes('SPAM') || message.labels.includes('TRASH'))
+
 const mapLimit = async <T, R>(items: readonly T[], limit: number, task: (item: T) => Promise<R>): Promise<R[]> => {
   const results = new Array<R>(items.length)
   let next = 0
@@ -477,10 +450,6 @@ const CHANGES: Readonly<Record<ThreadAction, { addLabelIds: string[]; removeLabe
 
 const fromHeader = (account: string): string => accountRow(account)?.email ?? account
 
-/**
- * Hand a message to Gmail to send. Plain text goes the ordinary way; a message
- * with files goes to the upload address, which takes messages up to 35 MB.
- */
 const deliver = async (account: string, mail: Outgoing, threadId?: string): Promise<void> => {
   const thread = threadId ? { threadId } : {}
   if ((mail.files ?? []).length === 0) {
@@ -490,15 +459,7 @@ const deliver = async (account: string, mail: Outgoing, threadId?: string): Prom
   }
 }
 
-/**
- * Cached threads where every word of the query starts a word in the mail, most
- * recent first. Gmail's own search matches whole words only, so without this a
- * half-typed word finds almost nothing. Like Gmail's search, it leaves out
- * threads that are only in spam or the trash.
- */
 const searchCache = (account: string, query: string): StoredThread[] => {
-  // LIKE narrows the rows before any is parsed. It ignores case only for
-  // ASCII, so a word with other letters is checked on the parsed thread alone.
   const ascii = words(query).filter((word) => /^[a-z0-9]+$/.test(word))
   const rows = db
     .query<{ json: string }, string[]>(
@@ -541,7 +502,6 @@ export const gmailbox: Mailbox = {
       gmail<{ threads?: { id: string; historyId: string }[] }>(account, `/threads?${params}`),
       gmail<{ threadsUnread?: number }>(account, '/labels/INBOX'),
     ])
-    // One thread that cannot be read must not hide all the others.
     const read = await mapLimit(listing.threads ?? [], 8, (item) =>
       load(account, item.id, item.historyId).then(
         (thread) => toThread(account, thread),
@@ -551,9 +511,9 @@ export const gmailbox: Mailbox = {
     const found = read.filter((thread) => thread !== null)
     const lost = read.length - found.length
     const seen = new Set(found.map((thread) => thread.id))
-    const local = query !== '' && isPlainQuery(query)
-      ? searchCache(account, query).filter((thread) => !seen.has(thread.id)).map((thread) => toThread(account, thread))
-      : []
+    const candidates = query !== '' && isPlainQuery(query) ? searchCache(account, query).filter((thread) => !seen.has(thread.id)) : []
+    const checked = await mapLimit(candidates, 8, (thread) => current(account, thread.id).catch(() => null))
+    const local = checked.flatMap((thread) => (thread && !trashed(thread) ? [toThread(account, thread)] : []))
     const threads = [...found, ...local]
     return {
       threads,
@@ -563,8 +523,8 @@ export const gmailbox: Mailbox = {
   },
 
   async thread(account, id) {
-    const hit = cached(account, id)
-    return toThread(account, hit ? hit.thread : await load(account, id))
+    const found = await current(account, id)
+    return found ? toThread(account, found) : null
   },
 
   async original(account, id, messageId) {
@@ -579,7 +539,6 @@ export const gmailbox: Mailbox = {
   async attachment(account, id, messageId, partId): Promise<AttachmentFile | null> {
     if (!PART_ID.test(partId)) return null
     const raw = await gmail<GmailMessage & { threadId?: string }>(account, `/messages/${encodeURIComponent(messageId)}?format=full`)
-    // The message must belong to the thread asked about, as with the original.
     if (raw.threadId !== id || !raw.payload) return null
     const part = filePart(raw.payload, partId)
     if (!part) return null
@@ -592,7 +551,6 @@ export const gmailbox: Mailbox = {
             `/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`,
             {},
             undefined,
-            // Base64 is a third larger than the file, plus room for the JSON around it.
             Math.ceil(MAX_ATTACHMENT_BYTES * 4 / 3) + 64 * 1024,
           )).data
         : undefined)
@@ -604,7 +562,6 @@ export const gmailbox: Mailbox = {
 
   async act(account, id, action) {
     await gmail(account, `/threads/${encodeURIComponent(id)}/modify`, { method: 'POST', body: JSON.stringify(CHANGES[action]) })
-    // The cached copy now has stale labels; the next list fetches it again.
     db.run('DELETE FROM threads WHERE account = ? AND id = ?', [account, id])
   },
 
@@ -632,8 +589,6 @@ export const gmailbox: Mailbox = {
     checkReplyTarget(toThread(account, stored), expected)
     const recipients = replyRecipients(target)
     if (recipients.length === 0 || recipients.includes('')) {
-      // Sending the header on as it came would let Gmail read an address out of
-      // it that was never shown here.
       throw new Error('The reply address of this message cannot be read safely. Write a new message instead.')
     }
     await deliver(account, {
@@ -641,7 +596,6 @@ export const gmailbox: Mailbox = {
       to: recipients.join(', '),
       subject: /^re:/i.test(stored.subject) ? stored.subject : `Re: ${stored.subject}`,
       body,
-      // Both come from the other person's mail, so only real message ids are passed on.
       inReplyTo: messageIds(target.rfcId),
       references: messageIds(`${target.references} ${target.rfcId}`),
       files,

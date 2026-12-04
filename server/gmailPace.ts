@@ -1,17 +1,6 @@
-// Keeps each account's Gmail calls under Google's per-user rate limit.
-//
-// Gmail counts every call against the account it is made for, per minute. A
-// new account has nothing cached, so its first load asks for every thread of
-// the inbox, spam and sent at once, and Google answers some of them with 403
-// "Quota exceeded". So each account gets a few calls at a time, and when
-// Google says to slow down, the whole account waits before trying again.
-
 export interface PaceOptions {
-  /** Calls one account may have open at once. */
   readonly concurrent?: number
-  /** How many times one call is tried again after a rate-limit answer. */
   readonly retries?: number
-  /** The first wait; each further one doubles, up to `maxDelayMs`. */
   readonly firstDelayMs?: number
   readonly maxDelayMs?: number
   readonly sleep?: (ms: number) => Promise<void>
@@ -26,21 +15,17 @@ interface GoogleError {
   }
 }
 
-// Daily limits are left out on purpose: waiting a few seconds does not help them.
 const RATE_REASONS = new Set(['rateLimitExceeded', 'userRateLimitExceeded', 'RATE_LIMIT_EXCEEDED'])
 
-/** Whether Google refused the call for going too fast, as opposed to anything else. */
 export const isRateLimited = async (response: Response): Promise<boolean> => {
   if (response.status === 429) return true
   if (response.status !== 403) return false
-  // A copy is read, so the answer can still be read by the caller if it is not retried.
   const body = (await response.clone().json().catch(() => null)) as GoogleError | null
   const error = body?.error
   const reasons = [...(error?.errors ?? []), ...(error?.details ?? [])].map((item) => item.reason ?? '')
   return reasons.some((reason) => RATE_REASONS.has(reason)) || /quota exceeded.*per minute/i.test(error?.message ?? '')
 }
 
-/** Google's own "Retry-After", in milliseconds, when it gives one in seconds. */
 const retryAfter = (response: Response): number | undefined => {
   const seconds = Number(response.headers.get('retry-after'))
   return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : undefined
@@ -49,15 +34,9 @@ const retryAfter = (response: Response): number | undefined => {
 interface Lane {
   active: number
   readonly waiting: (() => void)[]
-  /** Nothing new starts for this account before this time. */
   pausedUntil: number
 }
 
-/**
- * A function that runs `attempt` for an account once a slot is free, and runs
- * it again when Google answers that it was too fast. The last answer is
- * returned as it came, rate limit or not.
- */
 export const createPace = (options: PaceOptions = {}) => {
   const {
     concurrent = 4,

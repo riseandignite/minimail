@@ -1,12 +1,7 @@
-// The whole walk-through for connecting Gmail, shown in Settings. Google renames
-// its console pages from time to time; these steps were last checked on 4 December 2026.
-
 import type { ReactNode } from 'react'
 
 const CONSOLE = 'https://console.cloud.google.com'
 
-// Google only asks that the four App domain fields are filled in; for an app it
-// has not verified it never opens the addresses. These are Minimail's own pages.
 const SITE = 'https://riseandignite.github.io/minimail/'
 const DOMAIN_FIELDS: readonly { name: string; value: string }[] = [
   { name: 'Application home page', value: SITE },
@@ -35,7 +30,6 @@ const Trouble = ({ sign, children }: { readonly sign: string; readonly children:
 )
 
 interface Props {
-  /** The client ID and secret form, while they still have to be entered. */
   readonly form?: ReactNode
 }
 

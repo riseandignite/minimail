@@ -3,8 +3,6 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-// The agent goes in ~/Library/LaunchAgents. Bun reads the home folder once, as
-// it starts, so the checks run in a child process that starts with its own HOME.
 const checks = `
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -40,7 +38,6 @@ test('start at login writes, follows and removes a launchd agent', async () => {
     expect(seen.on).toBe(true)
     expect(seen.written).toContain('<string>/Applications/Minimail.app/Contents/MacOS/launcher</string>')
     expect(seen.written).toContain('<key>MINIMAIL_AT_LOGIN</key>')
-    // A path with markup in it stays a path.
     expect(seen.moved).toContain('<string>/Users/me/Apps &amp; &lt;Mail&gt;/Minimail.app/Contents/MacOS/launcher</string>')
     expect(seen.off).toBe(false)
   } finally {

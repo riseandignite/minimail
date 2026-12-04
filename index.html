@@ -2,12 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <!-- Pages opened from a link in an email are not told where the click came from. -->
     <meta name="referrer" content="no-referrer" />
-    <!-- The page may only load and talk to Minimail itself. Mail is shown as text, so nothing
-         in a message should ever run; if a bug let it try, this is the second lock.
-         The sha256 entry allows one small script that Bun's dev server adds to the page
-         (`bun run dev` only). If a newer Bun changes it, the browser console names the new value. -->
     <meta
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self' 'sha256-ES8VF47udzjVFFPh4RhgcgjUrADRd1Ef0GD9UagS2mY='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'"

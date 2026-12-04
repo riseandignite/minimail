@@ -24,7 +24,6 @@ const nextAccount = (draft: Draft, accounts: readonly Account[]): Draft => {
 
 export const Compose = ({ draft, accounts, sending, header, onChange, onSend, onDiscard }: Props) => {
   const from = accounts.find((account) => account.id === draft.account)
-  // Cc and Bcc stay hidden until asked for, or while either holds an address.
   const [copies, setCopies] = useState(draft.cc !== '' || draft.bcc !== '')
   const ready = from !== undefined && draft.to.trim() !== '' && draft.body.trim() !== '' && !sending
   const send = () => {
@@ -56,7 +55,6 @@ export const Compose = ({ draft, accounts, sending, header, onChange, onSend, on
       >
         <div className="field">
           <span className="label">From</span>
-          {/* With several accounts, selecting the name moves to the next one. */}
           <button type="button" onClick={() => onChange(nextAccount(draft, accounts))}>
             {from ? `${from.label}, ${from.email}` : 'No account connected'}
           </button>

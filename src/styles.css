@@ -1,10 +1,3 @@
-/*
-  Minimail has no icons, lines, cards or shadows. Everything is one typeface in
-  black or white, and hierarchy comes from three strengths of the same ink.
-  The only colour is the text caret and selection, and what senders bring with
-  them: their logo beside their name, and their own layout when you ask for it.
-*/
-
 :root {
   color-scheme: light dark;
   --paper: #fff;
@@ -14,7 +7,6 @@
   --tint: rgb(0 0 0 / 0.05);
   --caret: #2b50ff;
 
-  /* Type scale. Phones override these at the bottom of the file. */
   --text: 13px;
   --small: 12px;
   --nav: 15px;
@@ -81,7 +73,6 @@ button:disabled {
   cursor: default;
 }
 
-/* `hidden` must win over the display rules below, such as the one for inputs. */
 [hidden] {
   display: none !important;
 }
@@ -139,8 +130,6 @@ textarea:focus-visible {
   color: var(--soft);
 }
 
-/* Page */
-
 .page {
   display: flex;
   flex-direction: column;
@@ -149,8 +138,6 @@ textarea:focus-visible {
   margin: 0 auto;
   padding: 30px 36px 80px;
 }
-
-/* Header */
 
 .top {
   display: flex;
@@ -243,15 +230,12 @@ textarea:focus-visible {
   }
 }
 
-/* Thread list */
-
 .list {
   list-style: none;
   margin: 22px 0 0;
   padding: 0;
 }
 
-/* A sender's logo, or a letter in its place. */
 .avatar {
   flex: none;
   width: 18px;
@@ -267,7 +251,6 @@ textarea:focus-visible {
   overflow: hidden;
 }
 
-/* Logos are drawn for a white page, in dark mode too. */
 img.avatar {
   background: #fff;
 }
@@ -288,7 +271,6 @@ img.avatar {
   grid-template-columns: 18px 168px minmax(0, 1fr) 92px 72px 62px;
 }
 
-/* Centred on the line while the words beside it share a baseline; pulled closer to the name. */
 .row .avatar {
   align-self: center;
   margin-right: -10px;
@@ -353,8 +335,6 @@ img.avatar {
   }
 }
 
-/* Read / unread toggle: a dot in the gutter left of the row. Filled while unread;
-   on read rows it appears as a ring only while the row is hovered. */
 .list li {
   position: relative;
 }
@@ -367,7 +347,6 @@ img.avatar {
   width: 20px;
 }
 
-/* Reached only by pointer (it is out of the tab order), so a ring after a click is noise. */
 .mark:focus-visible {
   outline: none;
 }
@@ -413,8 +392,6 @@ img.avatar {
   color: var(--soft);
 }
 
-/* Reader */
-
 .thread,
 .compose,
 .keys,
@@ -452,7 +429,6 @@ img.avatar {
   margin-top: 26px;
 }
 
-/* Reads as one line: the picture beside the name, then the details a word space on. */
 .msg-head {
   display: flex;
   flex-wrap: wrap;
@@ -475,8 +451,6 @@ img.avatar {
   color: var(--soft);
 }
 
-/* A message the way its sender laid it out. Such pages are made for a white
-   sheet of their own, so this is the one place with a frame around content. */
 .original {
   display: block;
   width: 100%;
@@ -489,7 +463,6 @@ img.avatar {
 
 .msg-head .to {
   color: var(--faint);
-  /* Addresses wrap instead of being cut short: the end is the part that matters. */
   overflow-wrap: anywhere;
 }
 
@@ -582,7 +555,6 @@ img.avatar {
   margin-top: 12px;
 }
 
-/* Send and Draft stay out of sight until you start a reply. */
 .reply:not(:focus-within):not(.started) .reply-actions {
   visibility: hidden;
 }
@@ -591,8 +563,6 @@ img.avatar {
   font-size: var(--small);
   color: var(--faint);
 }
-
-/* Compose and other forms */
 
 .compose,
 .setup {
@@ -621,7 +591,6 @@ img.avatar {
   flex: none;
 }
 
-/* Files to send: "Attach", then each file with a word to take it off. */
 .files {
   display: flex;
   flex-wrap: wrap;
@@ -645,7 +614,6 @@ img.avatar {
   margin-top: 10px;
 }
 
-/* What the server adds below a message: read-only, and quieter than the text above it. */
 .signature-preview {
   font-size: var(--reading);
   line-height: 1.6;
@@ -667,8 +635,6 @@ img.avatar {
 .signature textarea {
   line-height: 1.6;
 }
-
-/* Settings */
 
 .settings {
   display: flex;
@@ -724,8 +690,6 @@ img.avatar {
   margin-top: 4px;
 }
 
-/* Gmail guide: parts are set apart by space alone, and a part's title is the only bold line. */
-
 .guide {
   display: flex;
   flex-direction: column;
@@ -756,13 +720,11 @@ img.avatar {
   gap: 6px;
 }
 
-/* The field's name sits above its value, so a long address never wraps mid-line beside it. */
 .paste-list li {
   display: flex;
   flex-direction: column;
 }
 
-/* A value to paste into Google's console: one click selects all of it. */
 .paste {
   user-select: all;
   overflow-wrap: anywhere;
@@ -772,7 +734,6 @@ img.avatar {
   width: 70px;
 }
 
-/* A command to copy into Terminal or a config file: kept as written, one click selects it. */
 .command {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -781,7 +742,6 @@ img.avatar {
   margin: 0;
 }
 
-/* A switch with its description tucked under it, closer to it than to the next setting. */
 .setting {
   display: flex;
   flex-direction: column;
@@ -797,8 +757,6 @@ img.avatar {
   width: 150px;
   color: var(--ink);
 }
-
-/* Keyboard shortcuts */
 
 .keys {
   display: flex;
@@ -822,8 +780,6 @@ img.avatar {
   color: var(--soft);
 }
 
-/* Confirmation line, with Undo */
-
 .toast {
   position: sticky;
   bottom: 20px;
@@ -844,15 +800,12 @@ img.avatar {
   text-underline-offset: 3px;
 }
 
-/* Phone */
-
 @media (max-width: 700px) {
   :root {
     --text: 15px;
     --small: 13px;
     --nav: 18px;
     --title: 18px;
-    /* 16px keeps iOS from zooming in when a field is focused. */
     --reading: 16px;
   }
 
@@ -864,7 +817,6 @@ img.avatar {
     font-size: 16px;
   }
 
-  /* Actions move to the bottom edge, within reach of a thumb. */
   .tools {
     position: fixed;
     z-index: 1;
@@ -881,7 +833,6 @@ img.avatar {
     padding: 13px 0;
   }
 
-  /* While writing, the keyboard covers the bottom edge, so they stay on top. */
   .tools-on-top .views {
     display: none;
   }
@@ -931,7 +882,6 @@ img.avatar {
     box-shadow: 0 0 0 2px var(--paper);
   }
 
-  /* With no hover to reveal it, a tap on a read row's avatar should open the thread, not mark it unread. */
   .row:not(.unread) + .mark {
     display: none;
   }

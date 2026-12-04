@@ -1,7 +1,5 @@
-// The Minimail server: serves the interface and a small JSON API under /api.
-// It listens on this computer only. There is no login, so anyone who can reach
-// the port can read and send mail: see "Security" in the README.
-
+import { chmodSync, existsSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
 import app from '../index.html'
 import { modelText } from '../shared/links'
 import {
@@ -18,6 +16,7 @@ import {
 import { claudeStatus, confirmJunk, draft, SUMMARY_SYSTEM, summarize, tagThreads, type TagInput } from './claude'
 import {
   DEMO,
+  HOME,
   accountRows,
   aiRow,
   autoSpamEnabled,
@@ -35,18 +34,16 @@ import {
 import { demoAccounts, demoMailbox } from './demo'
 import { gmailbox, PART_ID } from './gmail'
 import { logo } from './logos'
-import { agentKey, agentsEnabled, mcp, setAgentsEnabled } from './mcp'
+import { agentsEnabled, mcp, mcpMoved, setAgentsEnabled } from './mcp'
 import { cancelSignIn, finishSignIn, forget, googleClient, revoke, signInStarted, signInUrl } from './google'
 import { holdsKey, logoPass, logoPassFits, openTicket, originalPass, originalPassFits, redeem, renewKey } from './lock'
 import { ReplyChanged, type FileToSend, type Mailbox } from './mailbox'
-import { CLIENT_SECRET, moveOldSecrets, secrets } from './secrets'
+import { CLIENT_SECRET, moveOldSecrets, retireOldKeys, secrets } from './secrets'
 import { cleanPlain, mediaType, quoted, recipients, savedName, withoutMeta } from './text'
 
 const PORT = Number(process.env.PORT ?? 8787)
 const HOST = process.env.MINIMAIL_HOST ?? '127.0.0.1'
 
-// Minimail has no login. On any address but this computer's own, everyone on
-// the network could read and send your mail, so that takes a second, explicit switch.
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1'])
 if (!LOOPBACK.has(HOST) && process.env.MINIMAIL_ALLOW_NETWORK !== '1') {
   console.error(
@@ -61,38 +58,25 @@ const accounts = (): Account[] =>
   DEMO ? demoAccounts.map((account) => ({ ...account, signature: signatureOf(account.id) })) : accountRows().map(toAccount)
 
 moveOldSecrets()
+retireOldKeys()
 
 let authError: string | undefined
 let aiError: string | undefined
 
-/**
- * The Mac app (desktop/main.ts) runs this server in its own process. Google
- * will not sign in inside an app's web view, so the app sends the sign-in to
- * the default browser and listens here to bring its own window back after it.
- */
 const signInListeners = new Set<() => boolean>()
-/**
- * The listener returns true when it showed the result in the app's own window,
- * so the browser tab that carried the sign-in can say so. False lets the tab
- * show the result itself, as it does when Minimail opens in the browser.
- */
 export const onSignInFinished = (listener: () => boolean): void => {
   signInListeners.add(listener)
 }
 
-/** Set by desktop/main.ts: only the Mac app can choose where Minimail opens. */
 const IN_APP = process.env.MINIMAIL_APP === '1'
 
-/** Where the Mac app shows Minimail: its own window, or a tab in the default browser. */
 export const openIn = (): OpenIn => (kv.get('open_in') === 'browser' ? 'browser' : 'window')
 
 const openInListeners = new Set<(place: OpenIn) => void>()
-/** The setting can change from any page, so the app listens here to move Minimail there. */
 export const onOpenInChanged = (listener: (place: OpenIn) => void): void => {
   openInListeners.add(listener)
 }
 
-/** What only the Mac app can change, handed to the server by desktop/main.ts. */
 export interface AppControls {
   readonly startsAtLogin: () => boolean
   readonly setStartsAtLogin: (on: boolean) => void
@@ -101,8 +85,6 @@ let appControls: AppControls | null = null
 export const connectApp = (controls: AppControls): void => {
   appControls = controls
 }
-
-// --- Requests ---------------------------------------------------------------
 
 class Refusal extends Error {
   constructor(
@@ -113,8 +95,6 @@ class Refusal extends Error {
   }
 }
 
-// Answers hold mail. `no-store` keeps the browser from writing them to its disk
-// cache, and `nosniff` from ever treating one as a page or a script.
 const json = (body: unknown, status = 200): Response =>
   Response.json(body, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } })
 
@@ -125,25 +105,6 @@ const ALLOWED_HOSTS = new Set([
   ...(process.env.MINIMAIL_HOSTS?.split(',').map((host) => host.trim()) ?? []),
 ])
 
-/**
- * Other pages open in the same browser must not be able to read mail from, or
- * send mail through, this server. That includes pages served by other programs
- * on this computer (another port of localhost is "same-site", not same-origin).
- * Four checks keep them out: the Host header must be one we serve (stops DNS
- * rebinding); the browser must say the request comes from Minimail's own page
- * (not another page, and not the address bar: a link opened from another
- * program arrives as the address bar, and so does wherever it redirects); an
- * Origin header, when sent, must be our own; and anything that changes state
- * must be JSON (which browsers refuse to send to another origin without
- * permission).
- *
- * Programs that are not browsers send none of those headers, so a fifth check
- * is for them: the request must carry the key (see lock.ts).
- *
- * `access` says who may ask: 'key' is the rule; 'page' is for the few things
- * Minimail's own page needs before it has the key, or cannot send it with;
- * 'anyone' is the one address Google sends the browser back to.
- */
 type Access = 'key' | 'page' | 'anyone'
 
 const LOCKED = IN_APP
@@ -164,17 +125,10 @@ const check = (request: Request, access: Access): void => {
     }
   }
   if (access === 'key' && !holdsKey(request)) throw new Refusal(LOCKED, 401)
-  // The type itself must be JSON, not merely mention it: a browser will send
-  // "text/plain; x=application/json" to another origin without asking first.
   const type = (request.headers.get('content-type') ?? '').split(';')[0]?.trim().toLowerCase()
   if (request.method !== 'GET' && type !== 'application/json') throw new Refusal('Send JSON.', 415)
 }
 
-/**
- * A thread as the interface gets it: with the passes its frame and its
- * pictures need, to show the original of a message and a sender's logo (see
- * lock.ts).
- */
 const forPage = (thread: Thread): Thread => {
   const original = thread.messages.some((message) => message.html) ? originalPass(thread.account, thread.id) : undefined
   const logos = thread.messages.some((message) => message.logo) ? logoPass() : undefined
@@ -196,17 +150,8 @@ const api =
     }
   }
 
-/**
- * The most one request may carry: a message with all the files Gmail will
- * send, in base64 (a third larger than the files), and the JSON around them.
- */
 const MAX_BODY_BYTES = Math.ceil((MAX_SEND_BYTES * 4) / 3) + 1024 * 1024
 
-/**
- * Refuse a body that says it is larger than `most`, or does not say. For the
- * one body that is read before the key is checked, which anyone on this
- * computer can send.
- */
 const atMost = (request: Request, most: number): Request => {
   const length = Number(request.headers.get('content-length') ?? Number.NaN)
   if (!(length <= most)) throw new Refusal('That is too large.', 413)
@@ -225,10 +170,6 @@ const text = (fields: Record<string, unknown>, name: string): string => {
   return value
 }
 
-/**
- * Thread ids are placed in Gmail API addresses, so they must look like ids:
- * "../messages/abc/trash?" would otherwise reach a different Gmail endpoint.
- */
 const threadId = (fields: Record<string, unknown>): string => {
   const id = text(fields, 'id')
   if (!MAIL_ID.test(id)) throw new Refusal('Unknown thread.', 400)
@@ -239,11 +180,6 @@ const MAIL_ID = /^[A-Za-z0-9_-]{1,64}$/
 
 const MAX_FILES = 50
 
-/**
- * Files to attach, from the `files` field: a name, a type and the bytes in
- * base64 for each. Names and types are made safe to put in a header, and the
- * whole is held to what Gmail will send.
- */
 const outgoingFiles = (fields: Record<string, unknown>): FileToSend[] => {
   const value = fields.files ?? []
   if (!Array.isArray(value) || value.length > MAX_FILES) throw new Refusal(`Attach at most ${MAX_FILES} files.`, 400)
@@ -259,18 +195,6 @@ const outgoingFiles = (fields: Record<string, unknown>): FileToSend[] => {
   })
 }
 
-// --- The original of a message ------------------------------------------------
-
-/**
- * Mail is shown as plain text. On request, one message can be shown the way
- * its sender laid it out, and that is a web page written by a stranger. These
- * rules are sent with it, so they hold wherever it is opened: no scripts, no
- * forms, no access to Minimail (it is treated as a foreign site), and no fonts
- * or styles from the network. Pictures the message carries inside itself are
- * shown. Pictures kept elsewhere load, over https, only when `pictures` is
- * asked for: fetching one tells the sender that, when and from where the
- * message was opened.
- */
 const originalRules = (pictures: boolean): string =>
   [
     'sandbox allow-popups allow-popups-to-escape-sandbox',
@@ -288,7 +212,6 @@ const escapeHtml = (value: string): string =>
 const originalPage = (content: string, images: boolean, status = 200): Response =>
   new Response(
     '<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light">' +
-      // Links open in a new tab; the frame itself never leaves Minimail.
       '<base target="_blank">' +
       '<style>html{background:#fff;color:#000;font:14px/1.5 system-ui,sans-serif}' +
       'body{margin:0;overflow-wrap:anywhere}img{max-width:100%;height:auto}</style></head><body>' +
@@ -306,11 +229,6 @@ const originalPage = (content: string, images: boolean, status = 200): Response 
     },
   )
 
-/**
- * A Content-Disposition that saves a file under its own name. The plain
- * `filename` is for browsers that only read ASCII; `filename*` carries the
- * real name, percent-encoded so nothing in it can end the header early.
- */
 const downloadAs = (name: string): string => {
   const ascii = name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_')
   return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)}`
@@ -321,13 +239,6 @@ const knownAccount = (id: string): string => {
   return id
 }
 
-// --- AI ---------------------------------------------------------------------
-
-/**
- * A sender as the model should see them: the name they chose, the address they
- * wrote from, and whether Gmail could confirm it. A name alone ("Your Bank")
- * would fool a model as easily as a person.
- */
 const sender = (message: Thread['messages'][number]): string =>
   [
     message.from,
@@ -337,16 +248,11 @@ const sender = (message: Thread['messages'][number]): string =>
     .filter((part) => part !== '')
     .join(' ')
 
-/** A thread as plain text, for the model to read. */
 const transcript = (thread: Thread): string =>
   [
     `Subject: ${thread.subject}`,
     ...thread.messages.map(
       (message) =>
-        // "Sent by: you" sits on its own line, not in the From name, so a
-        // stranger cannot claim it by choosing a display name.
-        // The text itself is quoted (see `quoted`), so nothing written in it can
-        // pass for one of these lines, or for the start of another message.
         `From: ${sender(message).replace(/[\r\n]+/g, ' ')}${message.mine ? '\nSent by: you' : ''}\nDate: ${new Date(message.at).toISOString()}\n\n${quoted(modelText(message.body))}`,
     ),
   ].join('\n\n---\n\n')
@@ -357,10 +263,6 @@ const tagging = new Set<string>()
 let pausedUntil = 0
 let taggingGeneration = 0
 
-/**
- * Ask Claude to tag inbox threads that have no tag yet. Runs in the
- * background; the interface picks the tags up the next time it refreshes.
- */
 const tagInBackground = (threads: readonly Thread[]): void => {
   if (!tagMailEnabled() || Date.now() < pausedUntil) return
   const generation = taggingGeneration
@@ -378,7 +280,6 @@ const tagInBackground = (threads: readonly Thread[]): void => {
         const items = batch.map((thread, index): TagInput => {
           const last = thread.messages[thread.messages.length - 1]
           return {
-            // Short ids are cheaper and harder for the model to mangle.
             id: String(index),
             from: last && !last.mine ? sender(last) : thread.who,
             subject: thread.subject,
@@ -398,10 +299,6 @@ const tagInBackground = (threads: readonly Thread[]): void => {
           if (!thread || !item) continue
           if (!allowed()) return
           saveTag(thread.account, thread.id, result.tag, result.junk)
-          // Only ever auto-file mail you have not opened yet. The batch verdict is
-          // not enough to move mail: one message in a batch could be written to
-          // talk the model into calling another one junk. So each candidate is
-          // judged again on its own, where no other message can speak.
           const message = thread.messages.at(-1)
           if (result.junk && message?.unread && message.inInbox && canFile() && (await confirmJunk(item, canFile))) {
             await mailbox.fileJunk(thread.account, thread.id, message.id, canFile)
@@ -417,8 +314,6 @@ const tagInBackground = (threads: readonly Thread[]): void => {
     })()
   }
 }
-
-// --- Routes -----------------------------------------------------------------
 
 const VIEWS: readonly View[] = ['inbox', 'spam', 'sent']
 const ACTIONS: readonly ThreadAction[] = ['archive', 'spam', 'inbox', 'read', 'unread']
@@ -443,7 +338,7 @@ const state = async (): Promise<AppState> => {
       tagMail: tagMailEnabled(),
       autoSpam: kv.flag('auto_spam', false),
       agents: agentsEnabled(),
-      ...(agentsEnabled() ? { agentKey: agentKey() ?? '' } : {}),
+      ...(agentsEnabled() && agentSocket !== null ? { agentCommand: agentCommand(agentSocket) } : {}),
       ...(IN_APP ? { openIn: openIn() } : {}),
       ...(appControls ? { startAtLogin: appControls.startsAtLogin() } : {}),
       ...(setupError ? { authError: setupError } : {}),
@@ -462,21 +357,17 @@ const listen = (hostname: string, port: number) => Bun.serve({
 
     '/api/state': { GET: api(async () => json(await state())) },
 
-    // The page trades the ticket from the link that opened it for the key (see lock.ts).
     '/api/unlock': {
       POST: api(async (request) => {
-        // A ticket is 32 characters. Nothing longer is read from someone who has no key yet.
         const key = redeem(text(await body(atMost(request, 1024)), 'ticket'))
         if (key === null) throw new Refusal('This link was used already, or is too old.', 403)
         return json({ key })
       }, 'page'),
     },
 
-    // A new key, for the page that asks; every other browser and window is locked (see lock.ts).
     '/api/key/renew': { POST: api(() => json({ key: renewKey() })) },
 
-    // For Claude Code, Codex and other agents on this Mac. See mcp.ts.
-    '/mcp': mcp({ mailbox, accounts, knownHost: (host) => ALLOWED_HOSTS.has(host) }),
+    '/mcp': mcpMoved,
 
     '/api/settings': {
       PUT: api(async (request) => {
@@ -490,7 +381,6 @@ const listen = (hostname: string, port: number) => Bun.serve({
         const place = fields.openIn
         if (IN_APP && (place === 'window' || place === 'browser') && place !== openIn()) {
           kv.set('open_in', place)
-          // After the answer goes out, so the page that asked hears back before its window may close.
           setTimeout(() => openInListeners.forEach((listener) => listener(place)), 0)
         }
         if (typeof fields.googleClientId === 'string' && typeof fields.googleClientSecret === 'string') {
@@ -515,7 +405,6 @@ const listen = (hostname: string, port: number) => Bun.serve({
             ? [`${wanted[index]?.label}: ${result.reason instanceof Error ? result.reason.message : result.reason}`]
             : [],
         )
-        // A list can load and still report that some of its threads could not be read.
         failed.push(...loaded.flatMap((list) => (list.problem ? [list.problem] : [])))
         const threads = loaded.flatMap((list) => list.threads).toSorted((a, b) => lastAt(b) - lastAt(a))
         if (view === 'inbox' && query === '') tagInBackground(threads)
@@ -529,8 +418,6 @@ const listen = (hostname: string, port: number) => Bun.serve({
       }),
     },
 
-    // One message as its sender laid it out, for the frame in the reader. A
-    // frame's address cannot carry the key, so it carries the thread's pass.
     '/api/original': {
       GET: async (request) => {
         const url = new URL(request.url)
@@ -545,7 +432,6 @@ const listen = (hostname: string, port: number) => Bun.serve({
           if (!MAIL_ID.test(id) || !MAIL_ID.test(message)) throw new Refusal('Unknown message.', 400)
           const html = await mailbox.original(account, id, message)
           if (html === null) return originalPage('<p>This message has no original layout to show.</p>', false, 404)
-          // A page may carry its own rules in <meta> tags (refresh, encoding). Ours are the only ones.
           return originalPage(withoutMeta(html), url.searchParams.get('pictures') === '1')
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
@@ -554,10 +440,6 @@ const listen = (hostname: string, port: number) => Bun.serve({
       },
     },
 
-    // One attachment, as a download. The file was written by a stranger and is
-    // served from Minimail's own address, so the browser must never show it as
-    // a page: a web page attachment shown here could call this API. It is always
-    // a download of unknown type, and the sandbox rule holds even if it is opened.
     '/api/attachment': {
       GET: api(async (_request, url) => {
         const account = knownAccount(url.searchParams.get('account') ?? '')
@@ -567,7 +449,6 @@ const listen = (hostname: string, port: number) => Bun.serve({
         if (!MAIL_ID.test(id) || !MAIL_ID.test(message) || !PART_ID.test(part)) throw new Refusal('Unknown attachment.', 400)
         const file = await mailbox.attachment(account, id, message, part)
         if (!file) throw new Refusal('This attachment could not be found.', 404)
-        // The cast only narrows the buffer type; the bytes are sent as they are.
         return new Response(file.data as Uint8Array<ArrayBuffer>, {
           headers: {
             'Content-Type': 'application/octet-stream',
@@ -581,21 +462,15 @@ const listen = (hostname: string, port: number) => Bun.serve({
       }),
     },
 
-    // A sender's logo, by site name. See logos.ts for when one is shown. A
-    // picture's address cannot carry the key, so it carries the pass for logos:
-    // without it, any program on this computer could have this server fetch and
-    // keep a picture for every site name it can think of.
     '/api/logo/:site': {
       GET: api(async (_request, url) => {
         if (!logoPassFits(url.searchParams.get('pass') ?? '')) throw new Refusal(LOCKED, 401)
         const found = await logo(decodeURIComponent(url.pathname.slice('/api/logo/'.length)).toLowerCase())
         if (!found) return new Response(null, { status: 404, headers: { 'Cache-Control': 'private, max-age=86400' } })
-        // The cast only narrows the buffer type; the bytes are sent as they are.
         return new Response(found.data as Uint8Array<ArrayBuffer>, {
           headers: {
             'Content-Type': found.type,
             'X-Content-Type-Options': 'nosniff',
-            // A logo is not mail: the browser may keep it.
             'Cache-Control': 'private, max-age=604800',
           },
         })
@@ -660,10 +535,7 @@ const listen = (hostname: string, port: number) => Bun.serve({
         const id = threadId(fields)
         const thread = await mailbox.thread(account, id)
         if (!thread) throw new Refusal('Thread not found.', 404)
-        // The tag goes in as a hint for which shape to use (newsletter or not).
-        // Tagging can be off, so the prompt also works without it.
         const input = (thread.tag ? `<tag>${thread.tag}</tag>\n\n` : '') + transcript(thread)
-        // The prompt is part of the stamp, so changing it retires old summaries.
         const stamp = new Bun.CryptoHasher('sha256').update(SUMMARY_SYSTEM).update(input).digest('hex') + ':'
         const saved = aiRow(account, id)?.summary
         if (saved?.startsWith(stamp)) return json({ text: saved.slice(stamp.length) })
@@ -680,7 +552,6 @@ const listen = (hostname: string, port: number) => Bun.serve({
         const account = knownAccount(text(fields, 'account'))
         const thread = await mailbox.thread(account, threadId(fields))
         if (!thread) throw new Refusal('Thread not found.', 404)
-        // With a signature, the draft is not signed again by name.
         const name = signatureOf(account) === '' ? mailbox.ownerName(account) : null
         return json({ text: await draft(transcript(thread), text(fields, 'notes'), name) })
       }),
@@ -690,7 +561,6 @@ const listen = (hostname: string, port: number) => Bun.serve({
       POST: api(async (request) => {
         const fields = await body(request)
         const id = knownAccount(text(fields, 'id'))
-        // Lines and words only: no control characters, nothing that could hide.
         const signature = cleanPlain(text(fields, 'signature')).slice(0, 2000)
         saveSignature(id, signature)
         return json(await state())
@@ -727,22 +597,13 @@ const listen = (hostname: string, port: number) => Bun.serve({
     },
 
     '/api/auth/google': {
-      // Google is asked to come back to 127.0.0.1 by number, as the rules for
-      // desktop apps advise (RFC 8252): the name "localhost" can be made to
-      // point somewhere else, the number cannot. The page asks for the address
-      // and goes there itself: a plain link to this route could not carry the key.
       GET: api((_request, url) =>
         json({ url: signInUrl(LOOPBACK.has(url.hostname) ? `http://127.0.0.1${url.port ? `:${url.port}` : ''}` : url.origin) }),
       ),
     },
 
-    // Google sends the browser back here, so this one request is cross-site by
-    // design. The random `state` value proves the sign-in was started by us.
     '/api/auth/google/callback': {
       GET: api(async (_request, url) => {
-        // Any page can send a browser here. Without the state of a sign-in that
-        // is under way, nothing changes: no error in Settings, no window brought
-        // forward.
         const started = url.searchParams.get('state') ?? ''
         if (!signInStarted(started)) {
           return new Response(
@@ -753,8 +614,6 @@ const listen = (hostname: string, port: number) => Bun.serve({
           )
         }
         try {
-          // Anyone can open this address with any text in it, so only a plain
-          // error code from Google is ever repeated on screen.
           const denied = url.searchParams.get('error')
           if (denied) {
             cancelSignIn(started)
@@ -765,10 +624,8 @@ const listen = (hostname: string, port: number) => Bun.serve({
         } catch (error) {
           authError = error instanceof Error ? error.message : String(error)
         }
-        // Every listener runs; any one of them may have shown the result.
         const shownInApp = [...signInListeners].map((listener) => listener()).includes(true)
         if (shownInApp) {
-          // The browser tab only carried the sign-in; the result shows in the app.
           return new Response(
             '<!doctype html><meta charset="utf-8"><title>Minimail</title>' +
               '<p style="font:15px/1.5 system-ui,sans-serif;margin:3em auto;max-width:28em">' +
@@ -784,17 +641,6 @@ const listen = (hostname: string, port: number) => Bun.serve({
 
 export const server = listen(HOST, PORT)
 
-/**
- * "localhost" names two addresses, 127.0.0.1 and ::1, and browsers try ::1
- * first. Minimail listens at 127.0.0.1. Left free, ::1 on the same port could
- * be taken by another program, even another user's, and every visit to
- * http://localhost:<port> would go to it: the link with the ticket, and with
- * it the key. So Minimail listens there too.
- *
- * If another program already has it, Minimail does not start beside it with
- * real mail. Where the computer has no ::1 at all, nobody else can listen
- * there either, and demo mail has no key to lose.
- */
 const holdOtherLoopback = (): void => {
   if (HOST !== '127.0.0.1') return
   const port = server.port ?? PORT
@@ -812,11 +658,30 @@ const holdOtherLoopback = (): void => {
 }
 holdOtherLoopback()
 
-/** The Mac app asks for a ticket each time it opens Minimail in a window or a tab. */
+const ADAPTER = ['mcpStdio.js', 'mcpStdio.ts'].map((name) => join(import.meta.dir, name)).find((path) => existsSync(path))
+
+const agentCommand = (socket: string): { command: string; args: string[] } => ({
+  command: process.execPath,
+  args: [ADAPTER ?? join(import.meta.dir, 'mcpStdio.ts'), '--socket', socket],
+})
+
+let agentSocket: string | null = null
+
+const listenForAgents = (): void => {
+  const path = join(HOME, `agents-${server.port ?? PORT}.sock`)
+  try {
+    rmSync(path, { force: true })
+    Bun.serve({ unix: path, maxRequestBodySize: 1024 * 1024, fetch: mcp({ mailbox, accounts }) })
+    chmodSync(path, 0o600)
+    agentSocket = path
+  } catch (error) {
+    console.error(`Agents cannot connect: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+listenForAgents()
+
 export { openTicket }
 
-// Started from a terminal, this link is how the browser gets the key. It works
-// once, and until then for as long as the server runs.
 const firstTicket = openTicket(365 * 24 * 60 * 60 * 1000)
 console.log(
   `Minimail is running at ${server.url}` +

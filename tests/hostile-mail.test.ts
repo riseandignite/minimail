@@ -1,16 +1,9 @@
-// Hostile mail, pushed through the real Gmail layer with a stand-in for
-// Google's API. Each message below copies a trick that has worked against some
-// mail program before; the checks say what Minimail must show and send instead.
-//
-//   bun test
-
 import { displayedReplyTarget } from '../shared/types'
 import { expect, mock, test } from 'bun:test'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-// A throwaway data folder, and no Keychain: the test must not touch real data.
 process.env.MINIMAIL_HOME = mkdtempSync(join(tmpdir(), 'minimail-test-'))
 process.env.MINIMAIL_KEYCHAIN = '0'
 
@@ -35,7 +28,6 @@ const part = (mimeType: string, text: string, extra: Partial<Part> = {}): Part =
 const nested = (levels: number): Part =>
   levels === 0 ? part('text/plain', 'bottom') : { mimeType: 'multipart/mixed', parts: [nested(levels - 1)] }
 
-/** Text written in Unicode "tag" characters: invisible on screen, readable by a language model. */
 const invisible = (text: string): string =>
   [...text].map((char) => String.fromCodePoint(0xe0000 + (char.codePointAt(0) ?? 0))).join('')
 
@@ -65,14 +57,11 @@ const THREADS = [
   thread(
     'spoof',
     {
-      // An encoded name that decodes to a fake address in angle brackets.
       From: '=?utf-8?q?Alice=20=3Calice=40bank.example=3E?= <a@evil.example>',
-      // Two reply addresses, the second with an encoded line break and Bcc.
       'Reply-To': 'alice@bank.example, =?utf-8?q?x=0D=0ABcc=3A=20c=40evil.example?= <b@evil.example>',
       Subject: `=?utf-8?q?Hi=0D=0ABcc=3A=20a=40evil.example?=${HIDDEN}`,
       'Message-ID': '<m1@evil.example>\r\nBcc: d@evil.example',
       References: 'Bcc: e@evil.example <r0@x.example>',
-      // Gmail's verdict first; below it, a forged one claiming to be Gmail's.
       'Authentication-Results': [
         'mx.google.com; dkim=pass header.i=@other.example; spf=pass smtp.mailfrom=a@other.example; dmarc=fail header.from=evil.example',
         'mx.google.com; dmarc=pass header.from=evil.example',
@@ -99,7 +88,6 @@ const THREADS = [
   thread('two-from', { From: ['ceo@bank.example', 'a@evil.example'], Subject: 'two' }, part('text/plain', 'hello')),
   thread('no-from', { Subject: 'none' }, part('text/plain', 'bad character code: &#9999999;')),
   thread('odd-from', { From: '"a@evil.example x"@bank.example', Subject: 'odd' }, part('text/plain', 'hello')),
-  // The first letter of the domain is a Cyrillic "a" (U+0430), written by number so it can be seen here.
   thread('lookalike', { From: `Apple <id@${String.fromCodePoint(0x430)}pple.com>`, Subject: 'lookalike' }, part('text/plain', 'hello')),
   thread('too-deep', { From: 'Deep <d@x.example>', Subject: 'deep' }, nested(20_000)),
   thread(
@@ -111,6 +99,17 @@ const THREADS = [
       'Authentication-Results': 'mx.google.com; dkim=pass header.i=@x.example; dmarc=pass header.from=x.example',
     },
     part('text/plain', 'Friday?'),
+  ),
+  thread(
+    'pictures',
+    { From: 'Shop <news@mail.shop.example>', Subject: 'Gallery' },
+    {
+      mimeType: 'multipart/related',
+      parts: [
+        part('text/html', '<p>' + '<img src="cid:photo">'.repeat(400) + '</p>'),
+        part('image/png', 'P'.repeat(100_000), { headers: [{ name: 'Content-ID', value: '<photo>' }] }),
+      ],
+    },
   ),
   thread(
     'page',
@@ -134,16 +133,19 @@ const THREADS = [
 const modified: string[] = []
 const sent: { raw: string }[] = []
 const uploaded: { path: string; metadata: object; message: string }[] = []
-// Thread ids, each time a whole thread is asked of Gmail.
 const fetched: string[] = []
 
+class GmailError extends Error {
+  constructor(readonly status: number, message: string) { super(message) }
+}
+
 mock.module('../server/google', () => ({
+  GmailError,
   gmailUpload: async (_account: string, path: string, metadata: object, message: Uint8Array) => {
     uploaded.push({ path, metadata, message: Buffer.from(message).toString() })
     return {}
   },
   gmail: async (_account: string, path: string, init: { body?: string } = {}) => {
-    // Gmail's search matches whole words, so here a search finds nothing at all.
     if (path.startsWith('/threads?') && path.includes('q=')) return { threads: [] }
     if (path.startsWith('/threads?')) return { threads: THREADS.map(({ id, historyId }) => ({ id, historyId })) }
     if (path.startsWith('/labels/')) return { threadsUnread: 0 }
@@ -160,13 +162,12 @@ mock.module('../server/google', () => ({
     if (path.includes('/attachments/')) return { data: base64('PNG-TEN') }
     if (path.startsWith('/messages/')) {
       const owner = THREADS.find((candidate) => candidate.messages.some((message) => message.id === id))
-      if (!owner) throw new Error('Gmail said 404')
+      if (!owner) throw new GmailError(404, 'Gmail said 404')
       return { ...owner.messages.find((message) => message.id === id), threadId: owner.id }
     }
     const found = THREADS.find((candidate) => candidate.id === id)
-    if (!found) throw new Error('Gmail said 404')
+    if (!found) throw new GmailError(404, 'Gmail said 404')
     fetched.push(id)
-    // Answer later, as Gmail does, so a second list can ask while the first waits.
     await Bun.sleep(5)
     return found
   },
@@ -212,7 +213,6 @@ test('a half-typed word finds fetched mail that Gmail search misses', async () =
   const ids = async (query: string) => (await gmailbox.list(ME, 'inbox', query)).threads.map((thread) => thread.id)
   expect(await ids('lun')).toContain('honest')
   expect(await ids('LUNCH')).toContain('honest')
-  // Every word must match, and search syntax is left to Gmail.
   expect(await ids('lun zzzz')).not.toContain('honest')
   expect(await ids('subject:lun')).toEqual([])
 })
@@ -236,7 +236,7 @@ test('a lookalike domain is shown in its encoded form', () => {
 test('only the topmost verdict, the one Gmail added, decides "not verified"', () => {
   expect(first('spoof').authentication).toBe('fail')
   expect(first('honest').authentication).toBe('pass')
-  expect(first('two-from').authentication).toBe('unknown') // no verdict means unknown, not bad
+  expect(first('two-from').authentication).toBe('unknown')
 })
 
 test('text a person cannot see does not reach the screen or the model', () => {
@@ -244,17 +244,14 @@ test('text a person cannot see does not reach the screen or the model', () => {
   expect(visible(find('spoof').subject)).toBe(true)
   expect(visible(first('spoof').body)).toBe(true)
   expect(find('spoof').subject).toBe('Hi Bcc: a@evil.example')
-  // Text hidden with styling is shown like any other, so you and the model read the same thing.
   expect(plainText(first('spoof').body)).toContain('hidden words')
 })
 
 test('a page loses its <meta> tags, finished or not, in time that grows with its size', async () => {
   const { withoutMeta } = await import('../server/text')
   expect(withoutMeta('<META http-equiv="refresh" content="0;url=https://evil.example/"><p>Hi</p><meta charset=utf-7/>')).toBe('<p>Hi</p>')
-  // Left open at the end, the tag would be closed by whatever is written after the page.
   expect(withoutMeta('<p>Hi</p><meta http-equiv=refresh content=0;url=https://evil.example/')).toBe('<p>Hi</p>')
   expect(withoutMeta('<metadata>kept</metadata>')).toBe('<metadata>kept</metadata>')
-  // 2 MB of "<meta" with no ">" once took minutes, with the whole server waiting.
   const started = performance.now()
   expect(withoutMeta('<p>Hi</p>' + '<meta'.repeat(400_000))).toBe('<p>Hi</p>')
   expect(performance.now() - started).toBeLessThan(1000)
@@ -283,13 +280,10 @@ test('an attachment is fetched only by a real part id, from a message in the thr
   const message = first('spoof').id
   const invoice = await gmailbox.attachment(ME, 'spoof', message, '2')
   expect(new TextDecoder().decode(invoice?.data)).toBe('%PDF-1.7 invoice')
-  // A name that reaches out of its folder or hides its real extension is saved as plain text.
   const sneaky = await gmailbox.attachment(ME, 'spoof', message, '4')
   expect(sneaky?.name).toBe('ssh_fdp.exe')
-  // A part Gmail did not number the usual way is listed, but cannot be fetched.
   expect(first('spoof').attachments.at(-1)).toMatchObject({ part: '', name: 'odd-part.txt' })
   expect(await gmailbox.attachment(ME, 'spoof', message, '../5')).toBeNull()
-  // The body is a part too, but not a file.
   expect(await gmailbox.attachment(ME, 'spoof', message, '0')).toBeNull()
   expect(await gmailbox.attachment(ME, 'honest', message, '2')).toBeNull()
 })
@@ -321,10 +315,8 @@ test('a message with cc, bcc and files is one multipart message, and no file nam
   const boundary = /boundary="([^"]+)"/.exec(head)?.[1]
   expect(boundary).toStartWith('minimail-')
   const body = rest.join('\r\n\r\n')
-  // Two files and the text: four boundaries, the last one closing.
   expect(body.split(`--${boundary}`)).toHaveLength(5)
   expect(body).toContain(`--${boundary}--`)
-  // Every header line of the message names a header it is allowed to: nothing was smuggled in.
   const lines = mail.message.split('\r\n').filter((line) => /^[A-Za-z-]+:/.test(line))
   expect(lines.filter((line) => /^(bcc|x-evil):/i.test(line))).toEqual(['Bcc: sam@x.example'])
   expect(body).toContain('Content-Type: application/octet-stream; name="a_ Bcc: x@evil.example .pdf"')
@@ -417,17 +409,13 @@ test('the sender verdict requires a matching author domain and a recognized rece
 
 test('verdicts as Gmail really writes them: quoted bounce addresses, comments, organisation domains', async () => {
   const cases = [
-    // A bulk sender: the bounce address is quoted, and the policy belongs to the organisation's domain.
     ['dkim=pass header.i=@mail.x.example header.s=s1 header.b=abc; spf=pass (google.com: domain of bounce+a=b@x.example designates 192.0.2.1 as permitted sender) smtp.mailfrom="bounce+a=b@x.example"; dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=x.example', 'pass'],
-    // Text the sender chose, dressed up as a verdict, inside a quoted string and inside a comment.
     ['spf=pass smtp.mailfrom="a; dmarc=pass header.from=x.example; b"; dmarc=fail (p=NONE) header.from=x.example', 'fail'],
     ['spf=pass (x; dmarc=pass header.from=x.example) smtp.mailfrom=a@x.example', 'unknown'],
     ['spf=pass smtp.mailfrom="a@x.example; dmarc=pass header.from=x.example', 'unknown'],
-    // No policy published: a signature by exactly the sender's domain is accepted, any other is not.
     ['dkim=pass header.i=@mail.x.example header.s=s1', 'pass'],
     ['dkim=pass header.i=@elsewhere.example header.s=s1', 'unknown'],
     ['dkim=fail header.i=@mail.x.example header.s=s1', 'unknown'],
-    // A policy "domain" that is only an ending, or only looks like a parent.
     ['dmarc=pass header.from=example', 'unknown'],
     ['dmarc=pass header.from=l.x.example', 'unknown'],
   ] as const
@@ -453,15 +441,11 @@ test('a logo stands beside a sender only when Gmail confirmed them, and never fo
 test('the original of a message carries its own pictures and is only given for the right thread', async () => {
   expect(first('page').html).toBe(true)
   expect(first('honest').html).toBeUndefined()
-  // The plain text shown by default never holds the page's script.
   expect(first('page').body).not.toContain('steal')
   const original = (await gmailbox.original(ME, 'page', 'page-1')) ?? ''
-  // Each picture lands in its own place: "pic1" must not swallow the start of "pic10".
   expect(original).toContain(`<img src="data:image/png;base64,${Buffer.from('PNG-ONE').toString('base64')}">`)
   expect(original).toContain(`<img src="data:image/png;base64,${Buffer.from('PNG-TEN').toString('base64')}">`)
-  // SVG is a document, not a picture, and is left out.
   expect(original).toContain('cid:vector')
-  // The page is returned as written. What it may do is decided by the rules it is served with.
   expect(original).toContain('<script>')
   expect(await gmailbox.original(ME, 'honest', 'honest-1')).toBeNull()
   expect(await gmailbox.original(ME, 'honest', 'page-1')).toBeNull()
@@ -597,19 +581,14 @@ test('the list shows the name alone; an open thread shows the address and the wa
   const row = renderToStaticMarkup(createElement(ThreadList, {
     threads: [thread, find('page')], cursor: 0, accountLabels: null, onOpen: noop, onToggleRead: noop,
   }))
-  // The sender's cell holds the name and nothing else.
   expect(row.match(/<span class="who">(.*?)<\/span>/)?.[1]).toBe('Alice &lt;alice@bank.example&gt;')
-  // Only the confirmed sender gets a logo.
   expect(row.match(/<img/g)).toHaveLength(1)
   expect(row).toContain('src="/api/logo/shop.example"')
-  // The last message of a thread is open and the ones before it are folded.
   const read = (messages: typeof thread.messages): string => renderToStaticMarkup(createElement(Reader, {
     thread: { ...thread, messages }, accountLabel: 'Me', signature: '',
     header: { current: 'inbox', unread: 0, onView: noop }, onAct: noop, onReply: async () => {},
   }))
-  // Folded: the warning stays with the name.
   expect(read([sender, first('honest')]).match(/class="msg folded"[^>]*>(.*?)<\/button>/s)?.[1]).toContain('(not verified)')
-  // Open: the address and the warning stand beside the name.
   const shown = read([first('honest'), sender])
   expect(shown.match(/<section class="msg">(.*?)<\/section>/s)?.[1]).toContain('a@evil.example (not verified) to Me')
   expect(shown).not.toContain('verification unknown')
@@ -628,4 +607,27 @@ test('a mixed-label conversation binds confirmation to the exact eligible messag
     thread: { replyMessageId: 'latest-inbox' },
   })
   expect(sent.length).toBe(before)
+})
+
+test('one picture named many times cannot make the original larger than its cap', async () => {
+  const original = (await gmailbox.original(ME, 'pictures', 'pictures-1')) ?? ''
+  expect(original.length).toBeLessThanOrEqual(10_000_000)
+  expect(original).toContain('data:image/png;base64,')
+  expect(original).toContain('cid:photo')
+})
+
+test('a thread deleted in Gmail is forgotten, not served from the cache', async () => {
+  const { aiRow, saveSummary } = await import('../server/db')
+  await gmailbox.list(ME, 'inbox', '')
+  saveSummary(ME, 'honest', '1:kept')
+  const index = THREADS.findIndex((candidate) => candidate.id === 'honest')
+  const [removed] = THREADS.splice(index, 1)
+  try {
+    expect((await gmailbox.list(ME, 'inbox', 'lunch')).threads.map((each) => each.id)).not.toContain('honest')
+    expect(db.query("SELECT 1 FROM threads WHERE account = ? AND id = 'honest'").get(ME)).toBeNull()
+    expect(aiRow(ME, 'honest')).toBeNull()
+    expect(await gmailbox.thread(ME, 'honest')).toBeNull()
+  } finally {
+    THREADS.splice(index, 0, removed!)
+  }
 })

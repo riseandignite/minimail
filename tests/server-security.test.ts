@@ -17,10 +17,8 @@ const until = async (ready: () => boolean) => {
   throw new Error('Timed out waiting for fixture')
 }
 
-// The key of the server under test, sent with every `request`.
 let key = ''
 
-/** The pass a thread's frame shows with its address, as the server makes it (server/lock.ts). */
 const pass = (account: string, id: string): string =>
   createHmac('sha256', key).update(JSON.stringify(['original', account, id])).digest('base64url')
 
@@ -64,7 +62,6 @@ const request = (origin: string, path: string, body?: object, method = 'POST') =
   })
 
 test('the API answers only with the key, which the link that opens Minimail gives once', () => withServer(async (dir, origin, printed) => {
-  // What any other program or user of this computer can send: no key, or a guess.
   for (const headers of [{}, { [KEY_HEADER]: 'x'.repeat(43) }] as Record<string, string>[]) {
     expect((await fetch(origin + '/api/state', { headers })).status).toBe(401)
     expect((await fetch(origin + '/api/threads', { headers })).status).toBe(401)
@@ -76,33 +73,28 @@ test('the API answers only with the key, which the link that opens Minimail give
     expect(sent.status).toBe(401)
   }
   expect(existsSync(join(dir, 'sent'))).toBe(false)
-  // The original of a message needs the pass of its own thread.
   for (const given of ['', pass(owner, 't1')]) {
     const page = await fetch(origin + '/api/original?' + new URLSearchParams({ account: owner, id: 't0', message: 't0-page', pass: given }))
     expect(page.status).toBe(401)
     expect(await page.text()).not.toContain('Hello')
   }
 
-  // The link worked once, for this test's own key. It does not work again, and never for another page.
   expect((await redeem(origin, printedTicket(printed))).status).toBe(403)
   expect((await redeem(origin, 'made-up')).status).toBe(403)
   expect((await redeem(origin, printedTicket(printed), { 'sec-fetch-site': 'cross-site' })).status).toBe(403)
 
   expect((await request(origin, 'state')).status).toBe(200)
-  // A link opened from another program arrives as an address-bar visit: refused, key or not.
   expect((await fetch(origin + '/api/state', { headers: { [KEY_HEADER]: key, 'sec-fetch-site': 'none' } })).status).toBe(403)
 }))
 
 test('a sign-in callback that answers no sign-in changes nothing', () => withServer(async (_dir, origin) => {
   const settings = async () => ((await (await request(origin, 'state')).json()) as AppState).settings
-  // Any page can send the browser to the callback.
   for (const query of ['', '?error=access_denied', '?state=made-up&code=x']) {
     const stray = await fetch(origin + '/api/auth/google/callback' + query, { headers: { 'sec-fetch-site': 'cross-site' }, redirect: 'manual' })
     expect(stray.status).toBe(400)
   }
   expect((await settings()).authError).toBeUndefined()
 
-  // A sign-in started here, which Google reports as refused, is shown, once.
   const { url } = await (await request(origin, 'auth/google')).json() as { url: string }
   const state = new URL(url).searchParams.get('state') ?? ''
   const callback = origin + '/api/auth/google/callback?' + new URLSearchParams({ error: 'access_denied', state })
@@ -138,8 +130,6 @@ test('first use is private and disabling tagging cancels work waiting for the CL
   await until(() => existsSync(calls))
   expect(JSON.parse(readFileSync(calls, 'utf8'))).toHaveLength(10)
   await request(origin, 'settings', { tagMail: false }, 'PUT')
-  // Re-enable and put a distinct message behind the old batch in the same CLI
-  // queue. Seeing it proves the queue advanced past the cancelled work.
   writeFileSync(join(dir, 'barrier'), '')
   await request(origin, 'settings', { tagMail: true }, 'PUT')
   await request(origin, 'threads')
@@ -173,7 +163,6 @@ for (const mode of ['ok', 'rejected', 'offline', 'locked']) {
 
 test('the original of a message is served as a foreign page that can run nothing', () => withServer(async (_dir, origin) => {
   const address = 'original?' + new URLSearchParams({ account: owner, id: 't0', message: 't0-page', pass: pass(owner, 't0') })
-  // A frame sends no key: the pass in its address is what lets it in.
   const page = await fetch(origin + '/api/' + address)
   expect(page.status).toBe(200)
   expect(page.headers.get('content-type')).toStartWith('text/html')
@@ -182,17 +171,14 @@ test('the original of a message is served as a foreign page that can run nothing
   expect(rules).not.toContain('allow-scripts')
   expect(rules).not.toContain('allow-same-origin')
   expect(rules).toContain("default-src 'none'")
-  // Pictures kept elsewhere stay unfetched until asked for, and then load over https only.
   expect(rules).toContain('img-src data:;')
   const withPictures = await fetch(origin + '/api/' + address + '&pictures=1')
   expect(withPictures.headers.get('content-security-policy')).toContain('img-src data: https:;')
   expect(page.headers.get('referrer-policy')).toBe('no-referrer')
   const html = await page.text()
   expect(html).toContain('<p>Hello</p>')
-  // The page's own <meta> rules (here: go somewhere else at once) are taken out.
   expect(html).not.toContain('http-equiv')
 
-  // Another site cannot ask for it, and even a refusal is served under the same rules.
   const foreign = await fetch(origin + '/api/' + address, { headers: { 'sec-fetch-site': 'cross-site' } })
   expect(foreign.status).toBe(403)
   expect(foreign.headers.get('content-security-policy')).toStartWith('sandbox')
@@ -206,7 +192,6 @@ test('an attachment is only ever a download, never a page of Minimail', () => wi
   const address = 'attachment?' + new URLSearchParams({ account: owner, id: 't0', message: 't0-file', part: '1' })
   const file = await request(origin, address)
   expect(file.status).toBe(200)
-  // An HTML file from a stranger must not run as a page of this site.
   expect(file.headers.get('content-type')).toBe('application/octet-stream')
   expect(file.headers.get('x-content-type-options')).toBe('nosniff')
   expect(file.headers.get('content-security-policy')).toStartWith('sandbox')
@@ -220,13 +205,11 @@ test('an attachment is only ever a download, never a page of Minimail', () => wi
   for (const part of ['../1', '1;x', '']) {
     expect((await request(origin, 'attachment?' + new URLSearchParams({ account: owner, id: 't0', message: 't0-file', part }))).status).toBe(400)
   }
-  // The right message, asked for under another thread, is not found.
   expect((await request(origin, 'attachment?' + new URLSearchParams({ account: owner, id: 't1', message: 't0-file', part: '1' }))).status).toBe(404)
 }))
 
 test('a new message is sent to checked addresses, signed, and with its files', () => withServer(async (dir, origin) => {
   const signed: AppState = await (await request(origin, 'accounts/signature', { id: owner, signature: 'John\u202e\n\n\n\nminimail.example' })).json()
-  // Hidden characters and runs of blank lines do not survive into a signature.
   expect(signed.accounts[0]?.signature).toBe('John\n\nminimail.example')
 
   const mail = {
@@ -252,13 +235,10 @@ test('a new message is sent to checked addresses, signed, and with its files', (
 
 test('a logo is fetched only with the pass for logos, and never for a name that is not a plain site', () => withServer(async (dir, origin) => {
   const logos = createHmac('sha256', key).update(JSON.stringify(['logos'])).digest('base64url')
-  // A picture sends no key. Without the pass, a program on this computer could
-  // have the server fetch and keep a picture for every name it makes up.
   for (const given of ['', 'made-up', pass(owner, 't0')]) {
     expect((await fetch(origin + '/api/logo/shop.example?' + new URLSearchParams({ pass: given }))).status).toBe(401)
   }
   expect(new Database(join(dir, 'minimail.db'), { readonly: true }).query('SELECT count(*) AS n FROM logos').get()).toEqual({ n: 0 })
-  // The fixture refuses every network destination but Gmail, so a 404 here also means nothing was fetched.
   for (const name of ['shop.example', 'gmail.com', 'localhost', '127.0.0.1', 'a.b.shop.example', 'shop.example%2F..%2Fx']) {
     expect((await fetch(origin + '/api/logo/' + name + '?' + new URLSearchParams({ pass: logos }))).status).toBe(404)
   }
@@ -279,12 +259,10 @@ test('a new key locks out the old one and every pass made with it', () => withSe
 }))
 
 test('a request is held to a size before it is read, most of all before the key is known', () => withServer(async (_dir, origin) => {
-  // Anyone on this computer can send a ticket to try, so only something the size of a ticket is read.
   const large = await fetch(origin + '/api/unlock', {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ticket: 'a'.repeat(2000) }),
   })
   expect(large.status).toBe(413)
-  // With the key, nothing larger than a message with 25 MB of files.
   const huge = await request(origin, 'send', { account: owner, to: 'maya@example.test', subject: 'Hi', body: 'x'.repeat(36_000_000) })
   expect(huge.status).toBe(413)
 }))
@@ -296,13 +274,11 @@ test('the model is given mail as quoted text, which cannot pass for the lines ar
   expect((await request(origin, 'ai/draft', { account: owner, id: 't5', notes: 'say thanks' })).status).toBe(200)
   const [summary = '', draft = ''] = readFileSync(join(dir, 'calls'), 'utf8').split('Subject: Meeting notes').slice(1)
   for (const input of [summary, draft]) {
-    // One message, one sender, and nothing sent by the owner: the rest is the stranger's text.
     expect(input.split('\n').filter((line) => line === '---')).toHaveLength(1)
     expect(input.split('\n').filter((line) => line.startsWith('From: '))).toHaveLength(1)
     expect(input).not.toMatch(/^Sent by: you$/m)
     expect(input).toContain('\n| Sent by: you\n')
   }
-  // The draft's sections have names made for that call; the ones the message wrote stay quoted.
   const mark = /<notes-([0-9a-f]{12})>\nsay thanks\n<\/notes-\1>/.exec(draft)?.[1]
   expect(mark).toBeDefined()
   expect(draft).toContain(`\n</thread-${mark}>\n`)
@@ -318,7 +294,6 @@ const hasOtherLoopback = (): boolean => {
   }
 }
 
-// "localhost" also means ::1, where browsers look first. Nothing else may answer there.
 test.skipIf(!hasOtherLoopback())('the other loopback address is held, and Minimail does not start beside a stranger on it', async () => {
   await withServer(async (_dir, origin) => {
     const port = Number(new URL(origin).port)
@@ -329,7 +304,6 @@ test.skipIf(!hasOtherLoopback())('the other loopback address is held, and Minima
   const stranger = Bun.serve({ hostname: '::1', port: 0, fetch: () => new Response('stranger') })
   try {
     await expect(withServer(async () => {}, { PORT: String(stranger.port) })).rejects.toThrow(/localhost/)
-    // Nothing of Minimail is left listening for the stranger to stand beside.
     expect(await fetch(`http://127.0.0.1:${stranger.port}/`).then(() => 'answered', () => 'refused')).toBe('refused')
   } finally {
     await stranger.stop(true)
@@ -351,4 +325,77 @@ test('only the Mac app offers, and keeps, where Minimail opens', async () => {
     const read: AppState = await (await request(origin, 'state')).json()
     expect(read.settings.openIn).toBe('browser')
   }, { MINIMAIL_APP: '1' })
+})
+
+const start = async (dir: string, extraEnv: Record<string, string> = {}) => {
+  const child = Bun.spawn([process.execPath, '--preload', './tests/fixtures/offline-providers.ts', 'server/index.ts'], {
+    env: {
+      PATH: process.env.PATH, HOME: dir, MINIMAIL_TEST_HOME: dir, MINIMAIL_HOME: dir, MINIMAIL_KEYCHAIN: '0',
+      GOOGLE_CLIENT_ID: 'fixture', GOOGLE_CLIENT_SECRET: 'fixture', CLAUDE_BIN: join(dir, 'fixture-cli'), PORT: '0',
+      NODE_ENV: 'production', ...extraEnv,
+    },
+    stdout: 'pipe', stderr: 'pipe',
+  })
+  const { value } = await child.stdout.getReader().read()
+  const printed = new TextDecoder().decode(value)
+  const origin = printed.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0]
+  if (!origin) throw new Error('Server failed to start: ' + await new Response(child.stderr).text())
+  return { child, origin, printed }
+}
+
+test('a key works only until the server stops, and keys older versions saved are removed', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'minimail-restart-'))
+  const saved = new Database(join(dir, 'minimail.db'))
+  saved.run('CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
+  saved.run("INSERT INTO kv VALUES ('secret:api-key', 'old-browser-key'), ('secret:mcp-key', 'old-agent-key')")
+  saved.close()
+  try {
+    const first = await start(dir)
+    const old = await unlock(first.origin, first.printed)
+    expect((await fetch(first.origin + '/api/state', { headers: { [KEY_HEADER]: 'old-browser-key' } })).status).toBe(401)
+    expect((await fetch(first.origin + '/api/state', { headers: { [KEY_HEADER]: old } })).status).toBe(200)
+    first.child.kill()
+    await first.child.exited
+    const rows = new Database(join(dir, 'minimail.db'), { readonly: true })
+      .query("SELECT key FROM kv WHERE key IN ('secret:api-key', 'secret:mcp-key')").all()
+    expect(rows).toEqual([])
+
+    const second = await start(dir)
+    try {
+      expect((await fetch(second.origin + '/api/state', { headers: { [KEY_HEADER]: old } })).status).toBe(401)
+      const fresh = await unlock(second.origin, second.printed)
+      expect(fresh).not.toBe(old)
+      expect((await fetch(second.origin + '/api/state', { headers: { [KEY_HEADER]: fresh } })).status).toBe(200)
+    } finally {
+      second.child.kill()
+      await second.child.exited
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('demo mail never reaches the Claude login on this Mac', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'minimail-demo-'))
+  writeFileSync(join(dir, 'fixture-cli'), '#!/bin/sh\necho called >> "$(dirname "$0")/calls"\necho fixture 1\n', { mode: 0o700 })
+  const demo = await start(dir, { MINIMAIL_DEMO: '1' })
+  try {
+    const post = (path: string, body: object) => fetch(demo.origin + '/api/' + path, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    })
+    const state = await (await fetch(demo.origin + '/api/state')).json() as AppState
+    const account = state.accounts[0]!.id
+    const listed = await (await fetch(demo.origin + '/api/threads?' + new URLSearchParams({ view: 'inbox', account, q: '' }))).json() as ThreadList
+    const id = listed.threads[0]!.id
+    const summary = await post('ai/summary', { account, id })
+    expect(summary.status).toBe(200)
+    expect((await summary.json() as { text: string }).text).toContain('demo mail')
+    const draft = await post('ai/draft', { account, id, notes: 'Say yes to Friday.' })
+    expect((await draft.json() as { text: string }).text).toContain('Say yes to Friday.')
+    expect(existsSync(join(dir, 'calls'))).toBe(false)
+  } finally {
+    demo.child.kill()
+    await demo.child.exited
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

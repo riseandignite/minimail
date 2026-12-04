@@ -1,9 +1,3 @@
-// Message bodies are plain text. A link that came from an HTML email keeps its
-// address by being written as  \u0001label\u0002address\u0003  inside the text.
-//
-//   encodeLink('Confirm', 'https://x.test/c')  ->  '\u0001Confirm\u0002https://x.test/c\u0003'
-//   plainText('Hi \u0001Confirm\u0002https://x.test/c\u0003')  ->  'Hi Confirm'
-
 const START = '\u0001'
 const MIDDLE = '\u0002'
 const END = '\u0003'
@@ -25,11 +19,6 @@ const parseUrl = (href: string): URL | null => {
 
 const MAX_HREF = 4000
 
-/**
- * True for addresses that mean "this computer". No honest email links there,
- * and Minimail itself lives there: a link to its own address would arrive as a
- * request from its own page, past the checks that stop other sites.
- */
 const isThisComputer = (hostname: string): boolean => {
   const host = hostname.toLowerCase().replace(/\.$/, '')
   return (
@@ -43,20 +32,6 @@ const isThisComputer = (hostname: string): boolean => {
   )
 }
 
-/**
- * The address a link from an email is allowed to open, or null for none.
- *
- * Only web pages and mailto: pass; everything else (file:, smb:, app schemes)
- * has been used to make mail programs open files or leak passwords. The
- * address is rewritten the way the browser will read it, so what is shown on
- * hover is what opens. A mailto: link keeps its recipient, subject and body
- * and loses the rest: "attach=" has been used to make mail programs attach
- * private files, and "bcc=" to copy a stranger in.
- *
- *   cleanHref('HTTPS://X.test/a b')                           ->  'https://x.test/a%20b'
- *   cleanHref('mailto:a@x.test?subject=Hi&attach=~/.ssh/id')  ->  'mailto:a@x.test?subject=Hi'
- *   cleanHref('file:///etc/passwd')                           ->  null
- */
 export const cleanHref = (href: string): string | null => {
   if (href.length > MAX_HREF) return null
   const url = parseUrl(href)
@@ -89,7 +64,6 @@ export const disguisedHost = (label: string, href: string): string | null => {
   return null
 }
 
-/** Preserve the same destination warning in previews and model input. */
 export const plainText = (body: string): string => body.replace(MARKED, (_match, label: string, href: string) => {
   const host = disguisedHost(label, href)
   return host ? label + ' (goes to ' + host + ')' : label
@@ -110,7 +84,6 @@ const linkifyBare = (text: string): Segment[] => {
   return segments
 }
 
-/** Split a body into text and links, for rendering. */
 export const segments = (body: string): Segment[] => {
   const result: Segment[] = []
   let position = 0
@@ -133,7 +106,6 @@ const publicLinkText = (text: string): string =>
     return parseUrl(hasScheme ? word : 'https://' + word)?.hostname || word
   })
 
-/** Send destination evidence without sending link paths, user info or tracking parameters. */
 export const modelText = (body: string): string => segments(body).map((segment) => {
   if (segment.kind === 'text') return publicLinkText(segment.text)
   const label = publicLinkText(segment.text)

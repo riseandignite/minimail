@@ -7,9 +7,7 @@ export interface Tool {
 }
 
 export interface HeaderProps {
-  /** The view to mark as current, or null when no list is behind this screen. */
   readonly current: View | null
-  /** Unread threads in the inbox. */
   readonly unread: number
   readonly onView: (view: View) => void
 }
@@ -22,7 +20,6 @@ const VIEWS: readonly { id: View; label: string }[] = [
 
 interface Props extends HeaderProps {
   readonly tools: readonly Tool[]
-  /** Keep the tools in the header on phones instead of the bottom bar. */
   readonly toolsOnTop?: boolean
 }
 

@@ -3,6 +3,10 @@
 Use `bun`, never npm. The README says what Minimail is and where things live;
 this file is how to change it.
 
+**No comments.** Not in TypeScript, CSS, HTML, JSON or generated files: no
+`//`, `/* */`, `/** */`, `{/* */}` or `<!-- -->`. Say it with names, types and
+tests instead; anything that must be written down goes in the README or here.
+
 ## Two copies
 
 - `/Applications/Minimail.app` is the one the user lives in. It changes only

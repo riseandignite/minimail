@@ -1,8 +1,3 @@
-// The last step of `bun run app`: put the freshly built Minimail.app in
-// /Applications (or ~/Applications when /Applications is not writable) and open it.
-//
-//   bun desktop/install.ts [--to <folder>] [--no-open]
-
 import { accessSync, constants, existsSync, mkdirSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -42,7 +37,6 @@ const bundleId = (app: string): string | null => {
 const isRunning = (): boolean =>
   run(['/usr/bin/osascript', '-e', `application id "${BUNDLE_ID}" is running`]).out === 'true'
 
-/** Asks a running Minimail to quit, as the Quit menu item would, and waits for it. */
 const quitRunning = async (): Promise<void> => {
   if (!isRunning()) return
   console.log('Quitting the running Minimail…')
@@ -53,8 +47,6 @@ const quitRunning = async (): Promise<void> => {
   }
   fail('Minimail is still running. Quit it, then run this again.')
 }
-
-// --- What to install, and where -----------------------------------------------
 
 const arch = process.arch === 'arm64' ? 'arm64' : 'x64'
 const built = join(ROOT, 'build', `stable-macos-${arch}`, 'Minimail.app')
@@ -67,17 +59,13 @@ const folder = chosen ? resolve(chosen) : isWritable(systemApps) ? systemApps : 
 mkdirSync(folder, { recursive: true })
 const target = join(folder, 'Minimail.app')
 
-// Only an earlier Minimail is replaced; anything else by that name is left alone.
 if (existsSync(target)) {
   const found = bundleId(target)
   if (found !== BUNDLE_ID) fail(`${target} is not Minimail (bundle id ${found ?? 'unknown'}). Move it away first.`)
 }
 
-// --- Install -------------------------------------------------------------------
-
 await quitRunning()
 rmSync(target, { recursive: true, force: true })
-// ditto copies an app bundle as the Finder does: links, permissions and extended attributes.
 if (!run(['/usr/bin/ditto', built, target]).ok) fail(`could not copy the app to ${target}.`)
 console.log(`Installed ${target}`)
 

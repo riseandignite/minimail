@@ -12,7 +12,6 @@ import { Header, type HeaderProps, type Tool } from './Header'
 interface Props {
   readonly thread: Thread
   readonly accountLabel: string
-  /** The account's signature, added below the reply when it is sent. */
   readonly signature: string
   readonly header: HeaderProps
   readonly onAct: (action: ThreadAction) => void
@@ -21,11 +20,8 @@ interface Props {
 
 type Summary = { status: 'idle' } | { status: 'loading' } | { status: 'done'; text: string }
 
-// "What: Rent goes up on March 1" -> label "What", text "Rent goes up on March 1".
-// The label is short and comes first; a colon later in a sentence is not one.
 const LABELLED = /^([^:]{1,48}):\s+(.+)$/
 
-/** The summary comes back as "Label: text" lines; each gets its own row. */
 const SummaryLines = ({ text }: { readonly text: string }) => (
   <div className="summary">
     {text
@@ -60,7 +56,6 @@ const toolsFor = (thread: Thread, onAct: Props['onAct']): Tool[] => {
 }
 
 const Link = ({ link }: { readonly link: Extract<Segment, { kind: 'link' }> }) => {
-  // Words that name one site on a link to another get the real one spelled out.
   const real = disguisedHost(link.text, link.href)
   return (
     <>
@@ -80,10 +75,6 @@ const Body = ({ text }: { readonly text: string }) => (
   </p>
 )
 
-/**
- * The files a message carries. Selecting one saves it to the computer, where
- * the computer's own apps open it; it is never shown inside Minimail.
- */
 const Attached = ({
   attachments,
   onSave,
@@ -127,8 +118,6 @@ const Attached = ({
   )
 }
 
-// Whether HTML mail opens the way its sender laid it out. The last choice of
-// Original or Text is kept, so the next message opens the same way.
 const ORIGINAL_KEY = 'minimail:original'
 const originalWanted = (): boolean => {
   try {
@@ -138,7 +127,6 @@ const originalWanted = (): boolean => {
   }
 }
 
-/** What stands after the name: the address, a warning when unconfirmed, and the account. */
 const senderLine = (message: Message, accountLabel: string): string =>
   [
     message.address && message.address !== message.from ? message.address : '',
@@ -157,25 +145,19 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
   const [busy, setBusy] = useState<'drafting' | 'sending' | null>(null)
   const [note, setNote] = useState<string | null>(null)
   const [summary, setSummary] = useState<Summary>({ status: 'idle' })
-  // HTML messages are shown the way their sender laid them out, in place of the plain text.
   const [original, setOriginal] = useState(originalWanted)
   const showsOriginal = (message: Message): boolean => original && message.html === true
-  // Messages whose pictures were asked for. An original shows the pictures the
-  // message carries inside itself; ones kept on the sender's side load only on
-  // request, because fetching them tells the sender the message was opened.
   const [pictures, setPictures] = useState<ReadonlySet<string>>(() => new Set())
 
   const toggleOriginal = () => {
     try {
       localStorage.setItem(ORIGINAL_KEY, original ? '0' : '1')
     } catch {
-      // Private windows may refuse storage; the choice then lasts until the page closes.
     }
     setOriginal(!original)
   }
 
   const firstName = thread.who.split(' ')[0] ?? ''
-  // A message sent from this screen is new to `open`; show it expanded.
   const isOpen = (id: string): boolean => open.has(id) || id === last?.id
 
   const runSummary = async () => {
@@ -250,8 +232,6 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
                 <span className="when">{formatFull(message.at)}</span>
               </div>
               {showsOriginal(message) ? (
-                // The frame is a foreign site to Minimail: no scripts, no forms, and the
-                // server sends the same rules with the page itself (see /api/original).
                 <iframe
                   className="original"
                   title={`Original message from ${message.from}`}
@@ -293,7 +273,6 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
               void send()
             }}
           >
-            {/* Same heading as a message, so the reply reads as the next one in the thread. */}
             <div className="msg-head">
               <Avatar name="You" />
               <span className="name">You</span>

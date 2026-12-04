@@ -1,6 +1,3 @@
-// A Mailbox filled with invented mail, kept in memory. `bun run demo` uses it
-// so the interface can be tried, and worked on, without a Gmail account.
-
 import type { Account, Attachment, Thread, ThreadAction, View } from '../shared/types'
 import { DEMO, aiRow, saveTag } from './db'
 import { ACCOUNTS, THREADS, type Thread as DemoThread } from './demoData'
@@ -15,8 +12,6 @@ export const demoAccounts: readonly Account[] = ACCOUNTS.map(({ id, label, email
   signature: '',
 }))
 
-// Tags a real run would get from Claude. A few threads are left without one
-// on purpose, so the tagging pipeline has something to do in the demo.
 const TAGGED: Readonly<Record<string, string>> = {
   t1: 'Conversation',
   t3: 'Conversation',
@@ -40,20 +35,15 @@ const TAGGED: Readonly<Record<string, string>> = {
 
 const IN_SPAM = new Set(['s2', 's5', 's7'])
 
-/** 'Maya Chen' -> 'maya.chen@example.com' */
 const addressOf = (name: string): string =>
   `${name.toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^\.|\.$/g, '')}@example.com`
 
-// The demo's stand-in for asking Gmail for a message again: its original layout, by message id.
 const ORIGINALS = new Map(
   THREADS.flatMap((thread) => thread.messages.flatMap((message) => (message.original ? [[message.id, message.original] as const] : []))),
 )
 
 const encoder = new TextEncoder()
 
-// Files carried by the demo's messages, by message id: the few its invented
-// mail says it carries (plain text, so the bytes are honest about what they
-// are), and whatever is sent while trying it.
 const files = new Map<string, readonly { readonly name: string; readonly data: Uint8Array }[]>(
   [
     ['t1-0', 'lease-renewal-signed.txt', 'Lease renewal, 24 months from January 1.\nSigned: John\n'],
@@ -65,7 +55,6 @@ const files = new Map<string, readonly { readonly name: string; readonly data: U
 const attachmentsOf = (messageId: string): Attachment[] =>
   (files.get(messageId) ?? []).map((file, index) => ({ part: String(index + 1), name: file.name, size: file.data.length }))
 
-/** Keep what was sent, so the demo can hand it back like Gmail would. */
 const keep = (messageId: string, sent: readonly FileToSend[]): Attachment[] => {
   if (sent.length > 0) files.set(messageId, sent.map(({ name, data }) => ({ name, data })))
   return attachmentsOf(messageId)
@@ -116,7 +105,6 @@ const inView = (thread: Thread, view: View): boolean =>
       ? thread.inSpam
       : thread.messages.some((message) => message.mine)
 
-// The same matching as for cached Gmail threads: each word typed starts a word in the mail.
 const matches = (thread: Thread, query: string): boolean =>
   !thread.inSpam &&
   matchesQuery([thread.subject, ...thread.messages.flatMap((message) => [message.from, message.body])], query)

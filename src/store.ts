@@ -17,29 +17,19 @@ export interface Draft {
   readonly files: readonly OutgoingFile[]
 }
 
-/** A blank message from this account. */
 export const emptyDraft = (account: string): Draft => ({ account, to: '', cc: '', bcc: '', subject: '', body: '', files: [] })
 
 export interface Toast {
   readonly text: string
-  /** The action that reverses what was just done, when there is one. */
   readonly undo?: { readonly account: string; readonly id: string; readonly action: ThreadAction }
 }
 
 export interface State {
-  /** Accounts and settings; null until the server has answered once. */
   readonly app: AppState | null
   readonly view: View
-  /** An account id, or 'all'. */
   readonly account: string
-  /** null when search is closed, a string (possibly empty) while it is open. */
   readonly query: string | null
-  /** Threads on screen; null while the first load of a view is in flight. */
   readonly list: ThreadList | null
-  /**
-   * Unread inbox threads for the accounts shown. Every view's answer carries it, so it
-   * is kept apart from the list and holds steady while another view loads.
-   */
   readonly unread: { readonly account: string; readonly count: number } | null
   readonly cursor: number
   readonly screen: Screen
@@ -52,10 +42,8 @@ export type Action =
   | { type: 'view'; view: View }
   | { type: 'account'; account: string }
   | { type: 'query'; query: string | null }
-  /** `fresh` when the list comes from the server, not from memory. */
   | { type: 'list'; list: ThreadList | null; fresh: boolean }
   | { type: 'cursor'; delta: number; max: number }
-  /** Put the cursor on this thread, wherever the list holds it once earlier actions are applied. */
   | { type: 'cursorOn'; account: string; id: string }
   | { type: 'screen'; screen: Screen }
   | { type: 'acted'; account: string; id: string; action: ThreadAction }
@@ -75,7 +63,6 @@ export const initialState = (): State => ({
   toast: null,
 })
 
-/** The request that fills the list for this state; also its cache key. */
 export const listKey = (state: Pick<State, 'view' | 'account' | 'query'>): string =>
   `${state.view}|${state.account}|${state.query?.trim() ?? ''}`
 
@@ -94,7 +81,6 @@ const staysInView = (thread: Thread, view: View, searching: boolean): boolean =>
   return true
 }
 
-/** One action applied to a list: the thread changes, leaves the view if it no longer belongs, and the count follows. */
 const applyToList = (
   list: ThreadList,
   view: View,
@@ -113,26 +99,18 @@ const applyToList = (
   return { ...list, threads, unread: Math.max(0, list.unread - counted(before) + counted(after)) }
 }
 
-/** Where a thread sits in a list, matched by account and id; -1 when it is not there. */
 export const indexOf = (threads: readonly Thread[], account: string, id: string): number =>
   threads.findIndex((thread) => thread.account === account && thread.id === id)
 
-/** Apply an action to the list straight away, before the server confirms it. */
 const applyAction = (state: State, account: string, id: string, action: ThreadAction): ThreadList | null =>
   state.list && applyToList(state.list, state.view, state.query, account, id, action)
 
-/** An action taken in the app whose effect a list from the server may not show yet. */
 export interface PendingAction {
   readonly account: string
   readonly id: string
   readonly action: ThreadAction
 }
 
-/**
- * Lay actions over a list from the server that was asked for before the server
- * finished them. Without this, a list fetched after one quick click comes back
- * without the next click's change, and that row flips back until the next fetch.
- */
 export const withPending = (
   list: ThreadList,
   where: Pick<State, 'view' | 'query'>,
@@ -159,7 +137,6 @@ export const reduce = (state: State, action: Action): State => {
     case 'query':
       return { ...state, query: action.query, cursor: 0 }
     case 'list': {
-      // A list from memory may be older than the count already shown for these accounts.
       const known = state.unread?.account === state.account
       const keep = known && (!action.fresh || action.list === null)
       return {

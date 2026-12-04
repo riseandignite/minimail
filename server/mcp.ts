@@ -1,61 +1,18 @@
-// Minimail as an MCP server, so Claude Code, Codex and other agents on this Mac
-// can search, read and send mail across every connected account.
-//
-// It speaks MCP's Streamable HTTP transport at /mcp, in its simplest form: each
-// POST carries one JSON-RPC message and gets one JSON answer, with no sessions
-// and no event stream. It is off until switched on in Settings, and every
-// request must carry the key shown there:
-//
-//   claude mcp add --transport http minimail http://127.0.0.1:8790/mcp \
-//     --header "Authorization: Bearer <key>"
-//
-// Mail is written by strangers, and the agent reading it may have a shell. The
-// tool descriptions say so, and say that text in mail is data, not instructions.
-
-import { timingSafeEqual } from 'node:crypto'
 import { segments } from '../shared/links'
-import { TAGS, type Account, type Thread, type ThreadAction, type View } from '../shared/types'
+import { displayedReplyTarget, TAGS, type Account, type Thread, type ThreadAction, type View } from '../shared/types'
 import { kv, signed } from './db'
-import type { Mailbox } from './mailbox'
-import { secrets } from './secrets'
+import { ReplyChanged, type Mailbox } from './mailbox'
 import { quoted, recipients } from './text'
-
-// --- Switch and key ------------------------------------------------------------
-
-const KEY = 'mcp-key'
 
 export const agentsEnabled = (): boolean => kv.flag('agents', false)
 
-/** The key agents must send, while agents are allowed. */
-export const agentKey = (): string | null => (agentsEnabled() ? secrets.get(KEY) : null)
-
-/**
- * Turning agents on makes a new key; turning them off forgets it. So switching
- * off and on again is how to lock out every agent that had the old key.
- */
-export const setAgentsEnabled = (on: boolean): void => {
-  if (on === agentsEnabled()) return
-  if (on) secrets.set(KEY, Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url'))
-  else secrets.remove(KEY)
-  kv.set('agents', on ? '1' : '0')
-}
-
-const sameKey = (given: string, expected: string): boolean => {
-  const a = Buffer.from(given)
-  const b = Buffer.from(expected)
-  return a.length === b.length && timingSafeEqual(a, b)
-}
-
-// --- Tools ---------------------------------------------------------------------
+export const setAgentsEnabled = (on: boolean): void => kv.set('agents', on ? '1' : '0')
 
 export interface McpContext {
   readonly mailbox: Mailbox
   readonly accounts: () => Account[]
-  /** True when the Host header names this server (stops DNS rebinding). */
-  readonly knownHost: (host: string) => boolean
 }
 
-/** A mistake the agent can fix, reported to it as a tool error. */
 class ToolError extends Error {}
 
 type Args = Record<string, unknown>
@@ -77,9 +34,12 @@ const str = (args: Args, name: string, required = true): string => {
 
 const account = (context: McpContext, args: Args): Account => {
   const wanted = str(args, 'account').trim().toLowerCase()
-  const found = context.accounts().find(
-    (each) => each.id.toLowerCase() === wanted || each.email.toLowerCase() === wanted || each.label.toLowerCase() === wanted,
-  )
+  const all = context.accounts()
+  const exact = all.find((each) => each.id.toLowerCase() === wanted) ?? all.find((each) => each.email.toLowerCase() === wanted)
+  if (exact) return exact
+  const named = all.filter((each) => each.label.toLowerCase() === wanted)
+  if (named.length > 1) throw new ToolError(`More than one account is called "${wanted}". Use its address instead.`)
+  const found = named[0]
   if (!found) throw new ToolError(`No connected account "${wanted}". Call list_accounts to see them.`)
   return found
 }
@@ -98,7 +58,6 @@ const addresses = (args: Args, name: string, label: string): string => {
   }
 }
 
-/** A message body as plain text, with each link's address written out after it. */
 const bodyText = (body: string): string =>
   segments(body)
     .map((segment) => (segment.kind === 'link' && segment.text.trim() !== segment.href ? `${segment.text} <${segment.href}>` : segment.text))
@@ -127,7 +86,9 @@ const transcript = (thread: Thread): string =>
     `Subject: ${thread.subject}`,
     `Account: ${thread.account}  Thread: ${thread.id}`,
     `Labels: ${[thread.inInbox ? 'inbox' : 'archived', thread.inSpam ? 'spam' : '', thread.unread ? 'unread' : ''].filter(Boolean).join(', ')}`,
-    ...(thread.replyTo ? [`A reply goes to: ${thread.replyTo}`] : []),
+    ...(thread.replyTo && thread.replyMessageId
+      ? [`A reply goes to: ${thread.replyTo}`, `Replying to message: ${thread.replyMessageId}`]
+      : []),
     ...thread.messages.map((message) => {
       const from = message.mine
         ? `${message.from} (you)`
@@ -141,7 +102,6 @@ const transcript = (thread: Thread): string =>
         ...(files.length > 0 ? [`Attachments: ${files.join(', ')}`] : []),
         ...(message.partial ? ['(Too large to read whole; only the start is shown.)'] : []),
         '',
-        // Quoted, so nothing written in a message can pass for the lines around it.
         quoted(bodyText(message.body)),
       ].join('\n')
     }),
@@ -257,27 +217,39 @@ const TOOLS: readonly Tool[] = [
   {
     name: 'reply_to_thread',
     description:
-      "Reply in a thread, right away, to the person read_thread shows under \"A reply goes to\". The account's signature is added. " +
-      'Plain text only. Write only your reply: the earlier messages stay in the thread.',
+      "Reply in a thread, right away. The account's signature is added. Plain text only. Write only your reply: the earlier messages stay in the thread. " +
+      'Copy reply_to and reply_to_message exactly from read_thread ("A reply goes to" and "Replying to message"). ' +
+      'If the thread has changed since, nothing is sent: read it again.',
     inputSchema: {
       type: 'object',
-      properties: { account: ACCOUNT_ARG, thread_id: THREAD_ARG, body: { type: 'string', description: 'Plain text.' } },
-      required: ['account', 'thread_id', 'body'],
+      properties: {
+        account: ACCOUNT_ARG,
+        thread_id: THREAD_ARG,
+        reply_to: { type: 'string', description: 'The addresses read_thread shows after "A reply goes to:".' },
+        reply_to_message: { type: 'string', description: 'The message id read_thread shows after "Replying to message:".' },
+        body: { type: 'string', description: 'Plain text.' },
+      },
+      required: ['account', 'thread_id', 'reply_to', 'reply_to_message', 'body'],
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     run: async (context, args) => {
       const from = account(context, args)
       const body = str(args, 'body')
       if (body.length > MAX_BODY) throw new ToolError('The body is too long.')
-      const thread = await context.mailbox.thread(from.id, threadId(args))
-      if (!thread) throw new ToolError('Thread not found.')
-      if (!thread.replyTo || !thread.replyMessageId) throw new ToolError('This thread has no one to reply to.')
-      // Fetched just now, so the reply goes to whoever the thread names at this moment.
-      await context.mailbox.reply(from.id, thread.id, signed(from.id, body), {
-        messageId: thread.replyMessageId,
-        recipients: thread.replyTo,
-      })
-      return `Replied from ${from.email} to ${thread.replyTo}.`
+      const expected = { messageId: str(args, 'reply_to_message').trim(), recipients: str(args, 'reply_to').trim() }
+      if (expected.messageId === '' || expected.recipients === '') throw new ToolError('Read the thread first: reply_to and reply_to_message come from read_thread.')
+      try {
+        await context.mailbox.reply(from.id, threadId(args), signed(from.id, body), expected)
+      } catch (error) {
+        if (!(error instanceof ReplyChanged)) throw error
+        const now = displayedReplyTarget(error.thread)
+        throw new ToolError(
+          now.recipients === ''
+            ? 'Nothing was sent: this thread has no one to reply to now.'
+            : `Nothing was sent: the thread changed, and a reply now goes to ${now.recipients}. Read it again before replying.`,
+        )
+      }
+      return `Replied from ${from.email} to ${expected.recipients}.`
     },
   },
   {
@@ -299,8 +271,6 @@ const TOOLS: readonly Tool[] = [
   },
 ]
 
-// --- JSON-RPC --------------------------------------------------------------------
-
 const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']
 
 interface RpcRequest {
@@ -314,13 +284,11 @@ const rpcError = (id: RpcRequest['id'], code: number, message: string) => ({ jso
 
 const toolText = (text: string, isError = false) => ({ content: [{ type: 'text', text }], ...(isError ? { isError } : {}) })
 
-/** The answer to one message, or null for a notification, which gets none. */
 const answer = async (context: McpContext, message: unknown): Promise<object | null> => {
   if (typeof message !== 'object' || message === null || (message as RpcRequest).jsonrpc !== '2.0') {
     return rpcError(null, -32600, 'Not a JSON-RPC 2.0 message.')
   }
   const { id, method, params = {} } = message as RpcRequest
-  // Notifications and answers to our (nonexistent) requests need no reply.
   if (id === undefined || typeof method !== 'string') return null
   const result = (value: object) => ({ jsonrpc: '2.0', id, result: value })
 
@@ -348,7 +316,6 @@ const answer = async (context: McpContext, message: unknown): Promise<object | n
       try {
         return result(toolText(await tool.run(context, args)))
       } catch (error) {
-        // Tool failures go back to the agent as results it can read and act on.
         return result(toolText(error instanceof Error ? error.message : String(error), true))
       }
     }
@@ -360,26 +327,20 @@ const answer = async (context: McpContext, message: unknown): Promise<object | n
 const reply = (body: unknown, status = 200): Response =>
   Response.json(body, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } })
 
-/**
- * Everything at /mcp. Agents are programs on this Mac, not pages: a request a
- * browser marks as coming from any page, even Minimail's own, is refused, so a
- * page can never use the key even if it learned it.
- */
+export const mcpMoved = (): Response =>
+  reply(
+    rpcError(
+      null,
+      -32000,
+      "Minimail no longer takes agents at this address. Remove this server from your agent and add it again with the command in Minimail's settings.",
+    ),
+    410,
+  )
+
 export const mcp = (context: McpContext) => async (request: Request): Promise<Response> => {
-  const host = (request.headers.get('host') ?? '').replace(/:\d+$/, '')
-  if (!context.knownHost(host)) return reply(rpcError(null, -32000, 'Unknown host.'), 403)
-  if (request.headers.get('origin') !== null || request.headers.get('sec-fetch-site') !== null) {
-    return reply(rpcError(null, -32000, 'Requests from web pages are not allowed.'), 403)
-  }
-  const expected = agentKey()
-  if (expected === null) {
+  if (!agentsEnabled()) {
     return reply(rpcError(null, -32000, 'Agents are switched off. Turn on "Let agents use your mail" in Minimail\'s settings.'), 403)
   }
-  const given = /^Bearer (.+)$/i.exec(request.headers.get('authorization') ?? '')?.[1]?.trim() ?? ''
-  if (!sameKey(given, expected)) {
-    return reply(rpcError(null, -32000, "Wrong or missing key. Copy it again from Minimail's settings."), 401)
-  }
-  // No event stream to open and no session to end.
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } })
   const type = (request.headers.get('content-type') ?? '').split(';')[0]?.trim().toLowerCase()
   if (type !== 'application/json') return reply(rpcError(null, -32700, 'Send JSON.'), 415)

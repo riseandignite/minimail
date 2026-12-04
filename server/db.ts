@@ -1,8 +1,3 @@
-// Local storage: one SQLite file in ~/.minimail, readable only by you. It holds
-// the connected accounts, a cache of fetched threads and what the AI said about
-// them. Sign-in secrets are kept elsewhere when possible (see secrets.ts).
-// Demo mode keeps everything in memory instead.
-
 import { Database } from 'bun:sqlite'
 import { chmodSync, mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -11,10 +6,8 @@ import type { Account } from '../shared/types'
 
 export const DEMO = process.env.MINIMAIL_DEMO === '1'
 
-/** Minimail's own folder. Only you can open it. */
 export const HOME = process.env.MINIMAIL_HOME ?? join(homedir(), '.minimail')
 mkdirSync(HOME, { recursive: true, mode: 0o700 })
-// `mode` above only applies to a folder being created; this covers one that already existed.
 chmodSync(HOME, 0o700)
 
 const open = (): Database => {
@@ -27,8 +20,6 @@ const open = (): Database => {
 
 export const db = open()
 
-// Overwrite deleted rows with zeros, so that removed mail and old secrets do
-// not linger in the file's unused space.
 db.exec('PRAGMA secure_delete = ON')
 
 db.exec(`
@@ -82,8 +73,6 @@ export const kv = {
   },
 }
 
-// The parser produces both the cached thread and the input to cached AI results.
-// Raise this whenever a cached thread would come out differently if read again.
 const PARSER_VERSION = '4'
 export const upgradeMailCache = db.transaction(() => {
   if (kv.get('mail_parser_version') === PARSER_VERSION) return
@@ -113,7 +102,6 @@ export const accountRow = (id: string): AccountRow | null =>
 
 const signatureKey = (account: string): string => `signature:${account}`
 
-/** The account's signature, or '' for none. Kept in kv, so the demo's accounts can have one too. */
 export const signatureOf = (account: string): string => kv.get(signatureKey(account)) ?? ''
 
 export const saveSignature = (account: string, signature: string): void => kv.set(signatureKey(account), signature)
@@ -122,10 +110,6 @@ export const forgetSignature = (account: string): void => {
   db.run('DELETE FROM kv WHERE key = ?', [signatureKey(account)])
 }
 
-/**
- * A message body with the account's signature below it, after the "-- " line
- * that tells mail programs where a signature starts.
- */
 export const signed = (account: string, body: string): string => {
   const signature = signatureOf(account)
   return signature === '' ? body : `${body}\n\n-- \n${signature}`

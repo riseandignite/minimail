@@ -3,7 +3,6 @@ export class MailLimit extends Error {
   constructor() { super(LIMITED_BODY) }
 }
 
-// Enforce the bound on streamed, decompressed bytes even without Content-Length.
 export const readMailJson = async <T>(response: Response, limit = 8 * 1024 * 1024): Promise<T> => {
   const reader = response.body?.getReader()
   if (!reader) throw new Error('Gmail returned an empty response.')

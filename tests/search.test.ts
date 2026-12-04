@@ -1,7 +1,3 @@
-// Matching for search as you type (server/search.ts).
-//
-//   bun test
-
 import { expect, test } from 'bun:test'
 import { isPlainQuery, matchesQuery } from '../server/search'
 
@@ -9,7 +5,6 @@ test('each word typed may be the start of a word in the mail', () => {
   expect(matchesQuery(['Security alert for your account'], 'secu')).toBe(true)
   expect(matchesQuery(['Security alert for your account'], 'alert secu')).toBe(true)
   expect(matchesQuery(['Security alert for your account'], 'secu lunch')).toBe(false)
-  // The start of a word, not any part of it.
   expect(matchesQuery(['Insecure password'], 'secu')).toBe(false)
 })
 

@@ -1,6 +1,3 @@
-// Mock mail. Everything here is invented so the interface can be designed
-// before any Gmail account is connected.
-
 export type AccountId = 'personal' | 'work' | 'studio'
 
 export interface Account {
@@ -9,7 +6,6 @@ export interface Account {
   readonly label: string
 }
 
-// Labelled the way a real account is: by the address before the @ (server/google.ts).
 const account = (id: AccountId, email: string): Account => ({ id, email, label: email.split('@')[0] ?? email })
 
 export const ACCOUNTS: readonly Account[] = [
@@ -31,7 +27,6 @@ export interface Message {
   readonly mine: boolean
   readonly at: number
   readonly body: string
-  /** The message as its sender laid it out, for the "Original" view. */
   readonly original?: string
 }
 
@@ -41,11 +36,8 @@ export interface Thread {
   readonly subject: string
   readonly place: Place
   readonly unread: boolean
-  /** Recipient, for threads you started. */
   readonly to?: string
-  /** Why the AI screened this thread out of the inbox. */
   readonly reason?: string
-  /** Stand-in for the AI summary until the real model is wired up. */
   readonly summary?: string
   readonly messages: readonly Message[]
 }
@@ -56,9 +48,7 @@ const hoursAgo = (hours: number): number => now - hours * HOUR
 
 interface Draft {
   from: string
-  /** Given when the address matters to the story; otherwise one is made from the name. */
   address?: string
-  /** Gmail could not confirm the sender's domain. */
   unverified?: boolean
   hours: number
   body: string
@@ -93,8 +83,6 @@ const thread = (
   })),
 })
 
-// A newsletter the way such mail is usually built: a table, inline styles and a
-// picture carried inside the message.
 const MASTHEAD =
   'data:image/svg+xml;utf8,' +
   encodeURIComponent(
@@ -375,8 +363,6 @@ export const THREADS: readonly Thread[] = [
     ],
     { reason: 'Promotion' },
   ),
-  // A phishing message: the name and the link's words say one thing, the
-  // address and the link's destination another. The reader shows both.
   thread(
     's7',
     'personal',

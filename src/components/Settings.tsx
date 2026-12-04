@@ -52,7 +52,6 @@ const AccountRow = ({ account, onApp, onRemove }: { readonly account: Account; r
   )
 }
 
-/** One account's signature, saved when you leave the field. */
 const SignatureRow = ({ account, labelled, onApp }: { readonly account: Account; readonly labelled: boolean; readonly onApp: Props['onApp'] }) => {
   const [signature, setSignature] = useState(account.signature)
   const [problem, setProblem] = useState<string | null>(null)
@@ -62,7 +61,6 @@ const SignatureRow = ({ account, labelled, onApp }: { readonly account: Account;
     try {
       const app = await api.saveSignature(account.id, signature)
       onApp(app)
-      // The server tidies what it keeps; show that.
       setSignature(app.accounts.find((each) => each.id === account.id)?.signature ?? signature)
     } catch (error) {
       setProblem(`Not saved: ${errorText(error)}`)
@@ -135,7 +133,6 @@ const GoogleSetup = ({ onApp }: { readonly onApp: Props['onApp'] }) => {
   )
 }
 
-/** Text to paste somewhere else, with a button that copies it. */
 const Command = ({ label, text }: { readonly label: string; readonly text: string }) => {
   const [copied, setCopied] = useState(false)
   const copy = async () => {
@@ -144,7 +141,6 @@ const Command = ({ label, text }: { readonly label: string; readonly text: strin
       setCopied(true)
       setTimeout(() => setCopied(false), 1500)
     } catch {
-      // Without clipboard access the text can still be selected with one click.
     }
   }
   return (
@@ -157,31 +153,25 @@ const Command = ({ label, text }: { readonly label: string; readonly text: strin
   )
 }
 
-/** How to connect Claude Code and Codex, with this server's address and the key filled in. */
-const AgentSetup = ({ agentKey }: { readonly agentKey: string }) => {
-  const url = `${window.location.origin}/mcp`
-  return (
-    <>
-      <Command
-        label="Claude Code: run in Terminal"
-        text={`claude mcp add --scope user --transport http minimail ${url} --header "Authorization: Bearer ${agentKey}"`}
-      />
-      <Command
-        label="Codex: add to ~/.codex/config.toml"
-        text={`[mcp_servers.minimail]\nurl = "${url}"\nhttp_headers = { "Authorization" = "Bearer ${agentKey}" }`}
-      />
-      <p className="faint">
-        The key is a password to all your mail. To lock out every agent that has it, turn this off and on again:
-        that makes a new key.
-      </p>
-    </>
-  )
-}
+const quote = (text: string): string => JSON.stringify(text)
 
-/**
- * Take the key back from every other browser and window (server/lock.ts). This
- * page gets the new key, so it stays open. `inApp` says how the others get in again.
- */
+const AgentSetup = ({ command }: { readonly command: { readonly command: string; readonly args: readonly string[] } }) => (
+  <>
+    <Command
+      label="Claude Code: run in Terminal"
+      text={`claude mcp add --scope user minimail -- ${[command.command, ...command.args].map(quote).join(' ')}`}
+    />
+    <Command
+      label="Codex: add to ~/.codex/config.toml"
+      text={`[mcp_servers.minimail]\ncommand = ${quote(command.command)}\nargs = [${command.args.map(quote).join(', ')}]`}
+    />
+    <p className="faint">
+      There is no key to copy: agents reach Minimail through a file in its folder that only your Mac account can
+      open. Turning this off locks every agent out at once.
+    </p>
+  </>
+)
+
 const LockOthers = ({ inApp }: { readonly inApp: boolean }) => {
   const [note, setNote] = useState<{ readonly problem: boolean; readonly text: string } | null>(null)
   const lock = async () => {
@@ -197,10 +187,9 @@ const LockOthers = ({ inApp }: { readonly inApp: boolean }) => {
     <section>
       <h2>Other browsers</h2>
       <p className="faint">
-        Every browser and window you opened Minimail in keeps a key to it, so it opens again without asking.
-        If one of them should not have it any more, lock them all: this page stays open, and the others ask
-        to be opened again {inApp ? 'from Minimail’s Dock icon' : 'with the link Minimail prints when it is next started'}.
-        Agents have a key of their own, above.
+        Every browser and window you opened Minimail in keeps a key to it until Minimail quits, so it opens
+        again without asking. If one of them should not have it any more, lock them all: this page stays open,
+        and the others ask to be opened again {inApp ? 'from Minimail’s Dock icon' : 'with the link Minimail printed when it started'}.
       </p>
       <p>
         <button type="button" onClick={() => void lock()}>
@@ -212,7 +201,6 @@ const LockOthers = ({ inApp }: { readonly inApp: boolean }) => {
   )
 }
 
-/** A setting: its name and state on one line, and what it does right under it, in the same gray. */
 const Switch = ({
   label,
   on,
@@ -251,7 +239,6 @@ export const Settings = ({ app, header, onApp }: Props) => {
   }
   const change = async (values: SettingsChange) => onApp(await api.saveSettings(values))
   const [connectError, setConnectError] = useState('')
-  /** Go to Google's sign-in. The server makes the address, which is good for one sign-in. */
   const connect = async () => {
     setConnectError('')
     try {
@@ -266,10 +253,11 @@ export const Settings = ({ app, header, onApp }: Props) => {
       <Header {...header} tools={[]} />
       <div className="settings">
 
-        {/* Claude comes first: the Accounts section can run long while the Gmail guide is open. */}
         <section>
           <h2>Claude</h2>
-          {settings.claude.found ? (
+          {settings.demo ? (
+            <p>Demo mail never goes to Claude: its summaries and drafts are stand-ins.</p>
+          ) : settings.claude.found ? (
             <p>
               Summaries and drafts send the conversation to Anthropic through the Claude CLI on this Mac
               {settings.claude.version ? ` (version ${settings.claude.version})` : ''}.
@@ -309,11 +297,11 @@ export const Settings = ({ app, header, onApp }: Props) => {
           <Switch label="Let agents use your mail" on={settings.agents} onChange={(agents) => void change({ agents })}>
             <p className="faint">
               Claude Code, Codex and other agents on this Mac can search, read, send and archive mail in every
-              connected account, while Minimail is running. They need the key below. Mail is written by strangers,
+              connected account, while Minimail is running. Mail is written by strangers,
               so a message can try to talk an agent into sending or forwarding things: keep an eye on what it does.
             </p>
           </Switch>
-          {settings.agents && settings.agentKey && <AgentSetup agentKey={settings.agentKey} />}
+          {settings.agents && settings.agentCommand && <AgentSetup command={settings.agentCommand} />}
         </section>
 
         {accounts.length > 0 && (
@@ -379,7 +367,6 @@ export const Settings = ({ app, header, onApp }: Props) => {
           )}
         </section>
 
-        {/* Demo mail has no key to take back. */}
         {!settings.demo && <LockOthers inApp={settings.openIn !== undefined} />}
 
         {settings.openIn && (

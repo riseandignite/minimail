@@ -1,12 +1,6 @@
-// The pace every Gmail call goes through: a few calls per account at a time,
-// and a wait for the whole account when Google says it was too fast.
-//
-//   bun test
-
 import { expect, test } from 'bun:test'
 import { createPace, isRateLimited } from '../server/gmailPace'
 
-// Google's answer when one user's calls go past the per-minute limit, as it came.
 const tooFast = (): Response =>
   Response.json(
     {
@@ -24,7 +18,6 @@ const tooFast = (): Response =>
 const forbidden = (): Response =>
   Response.json({ error: { code: 403, message: 'Insufficient Permission', errors: [{ reason: 'insufficientPermissions' }] } }, { status: 403 })
 
-/** A clock that only moves when the pace sleeps, so the tests wait for nothing. */
 const fakeTime = () => {
   let time = 0
   const slept: number[] = []
@@ -88,7 +81,6 @@ test('a call that was too fast is tried again after a wait, and the account wait
     return answers.shift() as Response
   })
   expect(await first.json()).toEqual({ id: 't1' })
-  // Waits of 1 s, then 2 s.
   expect(startedAt).toEqual([0, 1000, 3000])
   expect(clock.slept).toEqual([1000, 2000])
 })

@@ -2,13 +2,11 @@ import { useRef, useState } from 'react'
 import { MAX_SEND_BYTES, type OutgoingFile } from '../../shared/types'
 import { formatSize } from '../format'
 
-/** A file from the computer, read into memory to be sent. */
 const read = (file: File): Promise<OutgoingFile> =>
   new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onerror = () => reject(reader.error ?? new Error(`${file.name} could not be read.`))
     reader.onload = () => {
-      // A data: address is "data:<type>;base64,<bytes>"; only the bytes are sent.
       const url = String(reader.result)
       resolve({ name: file.name, type: file.type, size: file.size, data: url.slice(url.indexOf(',') + 1) })
     }
@@ -17,10 +15,6 @@ const read = (file: File): Promise<OutgoingFile> =>
 
 const total = (files: readonly OutgoingFile[]): number => files.reduce((sum, file) => sum + file.size, 0)
 
-/**
- * Add `picked` to `files`, keeping to what Gmail will send. Returns the new
- * list and, when some were left out, why.
- */
 export const addFiles = async (
   files: readonly OutgoingFile[],
   picked: readonly File[],
@@ -44,7 +38,6 @@ interface Props {
   readonly onChange: (files: readonly OutgoingFile[]) => void
 }
 
-/** "Attach", and the files picked so far, each with a word to take it off again. */
 export const Files = ({ files, disabled, onChange }: Props) => {
   const input = useRef<HTMLInputElement>(null)
   const [problem, setProblem] = useState<string | null>(null)
@@ -72,7 +65,6 @@ export const Files = ({ files, disabled, onChange }: Props) => {
         hidden
         onChange={(event) => {
           void pick(event.target.files)
-          // Picking the same file again must fire again.
           event.target.value = ''
         }}
       />
