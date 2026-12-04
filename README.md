@@ -3,11 +3,6 @@
 a minimal mail client for several gmail accounts, and a foundation for the one
 you actually want.
 
-everyone has a picture of their ideal mail client. almost nobody builds it,
-because first you have to get through sign-in, expiring tokens, mime, threading,
-senders who lie and html that wants to run code. minimail is that part, done
-carefully. fork it and build the rest.
-
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
   <img alt="minimail's inbox: one list across three gmail accounts, with unread mail in bold and tags like newsletter, notification and promotion" src="docs/screenshot-light.png">
