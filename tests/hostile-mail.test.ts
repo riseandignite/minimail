@@ -737,14 +737,14 @@ test('one-click unsubscribe posts to the list address and sends no mail', async 
   expect(sent).toHaveLength(before)
 })
 
-test('when one-click is refused, the message\'s own unsubscribe page is offered instead', async () => {
+test('when one-click is refused, the message\'s own unsubscribe page is opened instead', async () => {
   const realFetch = globalThis.fetch
   globalThis.fetch = (async (_input: string | URL | Request, _init?: RequestInit) => new Response(null, { status: 404 })) as typeof fetch
-  const shown = { via: 'post', to: 'news.example', page: 'https://news.example/v1/page-token' } as const
   try {
-    expect(find('paged-newsletter').unsubscribe).toEqual(shown)
-    expect(find('newsletter').unsubscribe).toEqual({ via: 'post', to: 'news.example' })
-    await expect(gmailbox.unsubscribe(ME, 'paged-newsletter', { via: 'post', to: 'news.example' })).rejects.toThrow('refused the unsubscribe (404)')
+    expect(find('paged-newsletter').unsubscribe).toEqual({ via: 'post', to: 'news.example' })
+    expect(await gmailbox.unsubscribe(ME, 'paged-newsletter', { via: 'post', to: 'news.example' }))
+      .toEqual({ via: 'web', to: 'https://news.example/v1/page-token' })
+    await expect(gmailbox.unsubscribe(ME, 'newsletter', { via: 'post', to: 'news.example' })).rejects.toThrow('refused the unsubscribe (404)')
   } finally {
     globalThis.fetch = realFetch
   }

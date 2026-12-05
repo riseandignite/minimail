@@ -1,6 +1,6 @@
 import { displayedReplyTarget } from '../shared/types'
 import type { Draft } from './store'
-import type { AccountRemoval, AppState, Attachment, OpenIn, OutgoingFile, Thread, ThreadAction, ThreadList, Unsubscribe, View } from '../shared/types'
+import type { AccountRemoval, AppState, Attachment, OpenIn, OutgoingFile, Thread, ThreadAction, ThreadList, Unsubscribe, Unsubscribed, View } from '../shared/types'
 
 export class ChangedReply extends Error {
   constructor(message: string, readonly thread: Thread) { super(message) }
@@ -103,7 +103,7 @@ export const api = {
   reply: (thread: Thread, body: string, files: readonly OutgoingFile[]) =>
     send<Thread>('/api/reply', { account: thread.account, id: thread.id, body, files, ...displayedReplyTarget(thread) }),
   unsubscribe: (thread: Thread, how: Unsubscribe) =>
-    send<Unsubscribe>('/api/unsubscribe', { account: thread.account, id: thread.id, via: how.via, to: how.to }),
+    send<Unsubscribed>('/api/unsubscribe', { account: thread.account, id: thread.id, via: how.via, to: how.to }),
   summary: (account: string, id: string) => send<{ text: string }>('/api/ai/summary', { account, id }),
   originalUrl: (thread: Thread, message: string, pictures: boolean): string =>
     `/api/original?${new URLSearchParams({

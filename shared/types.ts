@@ -41,7 +41,10 @@ export interface Attachment {
 export interface Unsubscribe {
   readonly via: 'post' | 'mail' | 'web'
   readonly to: string
-  readonly page?: string
+}
+
+export interface Unsubscribed extends Unsubscribe {
+  readonly opened: boolean
 }
 
 export interface Thread {

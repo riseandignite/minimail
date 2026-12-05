@@ -21,7 +21,7 @@ import {
   stripQuoted,
   type Outgoing,
 } from './text'
-import { parseUnsubscribe, postOneClick, shownUnsubscribe, unsubscribeLink, type StoredUnsubscribe } from './unsubscribe'
+import { parseUnsubscribe, postOneClick, shownUnsubscribe, UnsubscribeFailed, unsubscribeLink, type StoredUnsubscribe } from './unsubscribe'
 
 const PAGE = 40
 
@@ -330,11 +330,19 @@ const replyTarget = (stored: StoredThread): StoredMessage | undefined => {
 const replyRecipients = (target: StoredMessage): string[] =>
   parseAddresses(target.mine ? target.to : target.replyTo).map((address) => address.email)
 
-const unsubscribeTarget = (stored: StoredThread): { readonly target: StoredUnsubscribe; readonly shown: Unsubscribe } | null => {
+interface UnsubscribeTarget {
+  readonly target: StoredUnsubscribe
+  readonly shown: Unsubscribe
+  readonly page: string | null
+}
+
+const unsubscribeTarget = (stored: StoredThread): UnsubscribeTarget | null => {
   const latest = stored.messages.findLast((message) => !message.mine)
   if (latest?.authentication !== 'pass') return null
   const target = latest.unsubscribe ?? unsubscribeLink(latest.body)
-  return target ? { target, shown: shownUnsubscribe(target, latest.body) } : null
+  if (!target) return null
+  const page = target.via === 'web' ? null : unsubscribeLink(latest.body)
+  return { target, shown: shownUnsubscribe(target), page: page?.via === 'web' ? page.url : null }
 }
 
 const withLogo = (address: string, authentication: Message['authentication']): { logo?: string } => {
@@ -646,10 +654,16 @@ export const gmailbox: Mailbox = {
     const stored = await current(account, id)
     const found = stored ? unsubscribeTarget(stored) : null
     if (!found) throw new Error('This sender gives no unsubscribe Minimail can use.')
-    const { target, shown } = found
+    const { target, shown, page } = found
     checkUnsubscribe(shown, expected)
-    if (target.via === 'post') await postOneClick(target.url)
-    else if (target.via === 'mail') {
+    if (target.via === 'post') {
+      try {
+        await postOneClick(target.url)
+      } catch (error) {
+        if (error instanceof UnsubscribeFailed && page !== null) return { via: 'web', to: page }
+        throw error
+      }
+    } else if (target.via === 'mail') {
       await deliver(account, { from: fromHeader(account), to: target.to, subject: target.subject, body: target.body })
     } else throw new Error(`Unsubscribe on ${new URL(target.url).hostname} in your browser.`)
     return shown

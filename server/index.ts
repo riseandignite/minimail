@@ -12,6 +12,7 @@ import {
   type ThreadAction,
   type ThreadList,
   type Unsubscribe,
+  type Unsubscribed,
   type View,
 } from '../shared/types'
 import { claudeStatus, confirmJunk, draft, SUMMARY_SYSTEM, summarize, tagThreads, type TagInput } from './claude'
@@ -82,6 +83,11 @@ export interface AppControls {
   readonly startsAtLogin: () => boolean
   readonly setStartsAtLogin: (on: boolean) => void
 }
+let openOutside: ((url: string) => void) | null = null
+export const connectBrowser = (open: (url: string) => void): void => {
+  openOutside = open
+}
+
 let appControls: AppControls | null = null
 export const connectApp = (controls: AppControls): void => {
   appControls = controls
@@ -534,7 +540,10 @@ const listen = (hostname: string, port: number) => Bun.serve({
         const via = UNSUBSCRIBE_VIA.find((candidate) => candidate === fields.via)
         if (!via) throw new Refusal('Unknown way to unsubscribe.', 400)
         const done = await mailbox.unsubscribe(knownAccount(text(fields, 'account')), threadId(fields), { via, to: text(fields, 'to') })
-        return json(done)
+        const open = done.via === 'web' ? openOutside : null
+        open?.(done.to)
+        const result: Unsubscribed = { ...done, opened: open !== null }
+        return json(result)
       }),
     },
 

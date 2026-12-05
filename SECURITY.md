@@ -47,7 +47,9 @@ issue.
   uses the sender's `List-Unsubscribe` header (`server/unsubscribe.ts`). with
   one-click (rfc 8058) the server posts the fixed text
   `List-Unsubscribe=One-Click` to the sender's https address: no cookies, no
-  redirects followed, never to an ip address or a local name. otherwise it
+  redirects followed, never to an ip address or a local name. if the sender
+  refuses that post, it opens the message's own unsubscribe link (found as
+  below) in your browser instead, as if you had clicked it. otherwise it
   emails the list address from your account, taking only the subject and body
   from the header. failing both, it opens the sender's page in your browser:
   the header's, or else the last link in the message whose words say

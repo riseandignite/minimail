@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
-import type { AppState, OutgoingFile, Thread, ThreadAction, ThreadList as Listing, Unsubscribe, View } from '../shared/types'
+import type { AppState, OutgoingFile, Thread, ThreadAction, ThreadList as Listing, Unsubscribed, View } from '../shared/types'
 import { api, ChangedReply, errorText, Locked } from './api'
 import { Compose } from './components/Compose'
 import { Header, type HeaderProps } from './components/Header'
@@ -245,8 +245,13 @@ export const App = () => {
     if (next) openFromReader(next)
   }
 
-  const unsubscribed = (thread: Thread, how: Unsubscribe) => {
-    const text = how.via === 'mail' ? `Unsubscribe sent to ${how.to}` : `Unsubscribed from ${how.to}`
+  const unsubscribed = (thread: Thread, done: Unsubscribed) => {
+    const text =
+      done.via === 'mail'
+        ? `Unsubscribe sent to ${done.to}`
+        : done.via === 'web'
+          ? `Opened ${URL.parse(done.to)?.hostname ?? done.to} to finish unsubscribing`
+          : `Unsubscribed from ${done.to}`
     const current = latest.current.screen
     const stillOpen = current.kind === 'thread' && current.thread.account === thread.account && current.thread.id === thread.id
     if (!thread.inInbox) dispatch({ type: 'toast', toast: { text } })
@@ -438,7 +443,7 @@ export const App = () => {
           header={header}
           onAct={(action) => perform(openThread, action)}
           onReply={(body, files) => sendReply(openThread, body, files)}
-          onUnsubscribed={(how) => unsubscribed(openThread, how)}
+          onUnsubscribed={(done) => unsubscribed(openThread, done)}
         />
       )}
 

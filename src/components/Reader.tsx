@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { disguisedHost, segments, type Segment } from '../../shared/links'
-import type { Attachment, Message, OutgoingFile, Thread, ThreadAction, Unsubscribe } from '../../shared/types'
+import type { Attachment, Message, OutgoingFile, Thread, ThreadAction, Unsubscribe, Unsubscribed } from '../../shared/types'
 import { api, ChangedReply, errorText } from '../api'
 import { formatFull, formatSize, snippet } from '../format'
 import { Avatar, NOT_VERIFIED, unverified } from './Sender'
@@ -16,7 +16,7 @@ interface Props {
   readonly header: HeaderProps
   readonly onAct: (action: ThreadAction) => void
   readonly onReply: (body: string, files: readonly OutgoingFile[]) => Promise<void>
-  readonly onUnsubscribed: (how: Unsubscribe) => void
+  readonly onUnsubscribed: (done: Unsubscribed) => void
 }
 
 type Summary = { status: 'idle' } | { status: 'loading' } | { status: 'done'; text: string }
@@ -221,8 +221,9 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
     setUnsubscribing(true)
     setUnsubscribeProblem(null)
     try {
-      await api.unsubscribe(thread, how)
-      onUnsubscribed(how)
+      const done = await api.unsubscribe(thread, how)
+      if (done.via === 'web' && !done.opened) openOutside(done.to)
+      onUnsubscribed(done)
     } catch (error) {
       setUnsubscribeProblem(`Not unsubscribed: ${errorText(error)}`)
       setUnsubscribing(false)
@@ -230,7 +231,6 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
   }
 
   const how = thread.inSpam ? undefined : thread.unsubscribe
-  const unsubscribePage = how?.page
   const tools: Tool[] = [
     ...toolsFor(thread, onAct),
     ...(how
@@ -244,19 +244,7 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
       <Header {...header} tools={tools} />
       <article className="thread">
         <h1>{thread.subject}</h1>
-        {unsubscribeProblem && (
-          <p className="problem">
-            {unsubscribeProblem}
-            {unsubscribePage && (
-              <>
-                {' '}
-                <button type="button" className="strong" title={unsubscribePage} onClick={() => openOutside(unsubscribePage)}>
-                  Unsubscribe on {URL.parse(unsubscribePage)?.hostname ?? 'its page'} instead
-                </button>
-              </>
-            )}
-          </p>
-        )}
+        {unsubscribeProblem && <p className="problem">{unsubscribeProblem}</p>}
         {summary.status === 'loading' && <p className="summary">Summarizing…</p>}
         {summary.status === 'done' && <SummaryLines text={summary.text} />}
 

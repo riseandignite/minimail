@@ -92,6 +92,8 @@ const showWindow = (path = '/'): BrowserWindow => {
 
 const LAUNCHER = join(PATHS.RESOURCES_FOLDER, '..', 'MacOS', 'launcher')
 
+started.connectBrowser(openOutside)
+
 const INSTALLED = /\/Applications\/[^/]+\.app\//.test(LAUNCHER)
 
 if (INSTALLED) {
