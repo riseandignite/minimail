@@ -41,6 +41,7 @@ export interface Attachment {
 export interface Unsubscribe {
   readonly via: 'post' | 'mail' | 'web'
   readonly to: string
+  readonly page?: string
 }
 
 export interface Thread {

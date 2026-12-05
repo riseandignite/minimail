@@ -230,6 +230,7 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
   }
 
   const how = thread.inSpam ? undefined : thread.unsubscribe
+  const unsubscribePage = how?.page
   const tools: Tool[] = [
     ...toolsFor(thread, onAct),
     ...(how
@@ -243,7 +244,19 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
       <Header {...header} tools={tools} />
       <article className="thread">
         <h1>{thread.subject}</h1>
-        {unsubscribeProblem && <p className="problem">{unsubscribeProblem}</p>}
+        {unsubscribeProblem && (
+          <p className="problem">
+            {unsubscribeProblem}
+            {unsubscribePage && (
+              <>
+                {' '}
+                <button type="button" className="strong" title={unsubscribePage} onClick={() => openOutside(unsubscribePage)}>
+                  Unsubscribe on {URL.parse(unsubscribePage)?.hostname ?? 'its page'} instead
+                </button>
+              </>
+            )}
+          </p>
+        )}
         {summary.status === 'loading' && <p className="summary">Summarizing…</p>}
         {summary.status === 'done' && <SummaryLines text={summary.text} />}
 

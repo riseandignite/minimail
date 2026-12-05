@@ -100,10 +100,11 @@ export const unsubscribeLink = (body: string): StoredUnsubscribe | null => {
   return url === null ? null : { via: 'web', url }
 }
 
-export const shownUnsubscribe = (stored: StoredUnsubscribe): Unsubscribe => {
-  if (stored.via === 'mail') return { via: 'mail', to: stored.to }
-  if (stored.via === 'post') return { via: 'post', to: new URL(stored.url).hostname }
-  return { via: 'web', to: stored.url }
+export const shownUnsubscribe = (stored: StoredUnsubscribe, body = ''): Unsubscribe => {
+  if (stored.via === 'web') return { via: 'web', to: stored.url }
+  const to = stored.via === 'mail' ? stored.to : new URL(stored.url).hostname
+  const page = unsubscribeLink(body)
+  return page?.via === 'web' ? { via: stored.via, to, page: page.url } : { via: stored.via, to }
 }
 
 export class UnsubscribeFailed extends Error {}

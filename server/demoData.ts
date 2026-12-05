@@ -319,7 +319,7 @@ export const THREADS: readonly Thread[] = [
         original: NEWSLETTER,
       },
     ],
-    { reason: 'Newsletter', unsubscribe: { via: 'post', to: 'fieldnotes.example' } },
+    { reason: 'Newsletter', unsubscribe: { via: 'post', to: 'fieldnotes.example', page: 'https://fieldnotes.example/unsubscribe' } },
   ),
   thread(
     's4',

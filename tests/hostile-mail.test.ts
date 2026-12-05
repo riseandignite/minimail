@@ -145,6 +145,17 @@ THREADS.push(
     part('text/plain', 'This week'),
   ),
   thread(
+    'paged-newsletter',
+    {
+      From: 'News <issue@news.example>',
+      Subject: 'Issue 4',
+      'Authentication-Results': NEWS_PASS,
+      'List-Unsubscribe': '<https://news.example/v1/list-unsubscribe/secret-token>',
+      'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+    },
+    part('text/html', '<p><a href="https://news.example/read">Read</a></p><p><a href="https://news.example/v1/page-token">Отписаться от рассылки</a></p>'),
+  ),
+  thread(
     'mail-newsletter',
     {
       From: 'News <issue@news.example>',
@@ -724,6 +735,19 @@ test('one-click unsubscribe posts to the list address and sends no mail', async 
   }
   expect(posted).toEqual(['POST https://news.example/u/secret-token List-Unsubscribe=One-Click'])
   expect(sent).toHaveLength(before)
+})
+
+test('when one-click is refused, the message\'s own unsubscribe page is offered instead', async () => {
+  const realFetch = globalThis.fetch
+  globalThis.fetch = (async (_input: string | URL | Request, _init?: RequestInit) => new Response(null, { status: 404 })) as typeof fetch
+  const shown = { via: 'post', to: 'news.example', page: 'https://news.example/v1/page-token' } as const
+  try {
+    expect(find('paged-newsletter').unsubscribe).toEqual(shown)
+    expect(find('newsletter').unsubscribe).toEqual({ via: 'post', to: 'news.example' })
+    await expect(gmailbox.unsubscribe(ME, 'paged-newsletter', { via: 'post', to: 'news.example' })).rejects.toThrow('refused the unsubscribe (404)')
+  } finally {
+    globalThis.fetch = realFetch
+  }
 })
 
 test('mail cached before unsubscribe existed shows at once and is read again in the background', async () => {

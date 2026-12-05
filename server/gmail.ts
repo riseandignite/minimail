@@ -330,10 +330,11 @@ const replyTarget = (stored: StoredThread): StoredMessage | undefined => {
 const replyRecipients = (target: StoredMessage): string[] =>
   parseAddresses(target.mine ? target.to : target.replyTo).map((address) => address.email)
 
-const unsubscribeTarget = (stored: StoredThread): StoredUnsubscribe | null => {
+const unsubscribeTarget = (stored: StoredThread): { readonly target: StoredUnsubscribe; readonly shown: Unsubscribe } | null => {
   const latest = stored.messages.findLast((message) => !message.mine)
   if (latest?.authentication !== 'pass') return null
-  return latest.unsubscribe ?? unsubscribeLink(latest.body)
+  const target = latest.unsubscribe ?? unsubscribeLink(latest.body)
+  return target ? { target, shown: shownUnsubscribe(target, latest.body) } : null
 }
 
 const withLogo = (address: string, authentication: Message['authentication']): { logo?: string } => {
@@ -362,7 +363,7 @@ const toThread = (account: string, stored: StoredThread): Thread => {
     inInbox: has('INBOX'),
     inSpam: has('SPAM') && !has('INBOX'),
     ...(tag ? { tag } : {}),
-    ...(unsubscribe ? { unsubscribe: shownUnsubscribe(unsubscribe) } : {}),
+    ...(unsubscribe ? { unsubscribe: unsubscribe.shown } : {}),
     messages: stored.messages.map(({ id, from, fromEmail, authentication, partial, html, labels, mine, at, body, attachments }) => ({
       id,
       from: mine ? 'You' : from,
@@ -643,9 +644,9 @@ export const gmailbox: Mailbox = {
 
   async unsubscribe(account, id, expected): Promise<Unsubscribe> {
     const stored = await current(account, id)
-    const target = stored ? unsubscribeTarget(stored) : null
-    if (!target) throw new Error('This sender gives no unsubscribe Minimail can use.')
-    const shown = shownUnsubscribe(target)
+    const found = stored ? unsubscribeTarget(stored) : null
+    if (!found) throw new Error('This sender gives no unsubscribe Minimail can use.')
+    const { target, shown } = found
     checkUnsubscribe(shown, expected)
     if (target.via === 'post') await postOneClick(target.url)
     else if (target.via === 'mail') {
