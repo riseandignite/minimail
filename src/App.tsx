@@ -11,7 +11,7 @@ import { ThreadList } from './components/ThreadList'
 import { defaultPeople, isBlank, useDraftSaver, type ReplyDraft, type SavedIn } from './drafts'
 import { forgetContacts } from './contacts'
 import { formatAhead } from './format'
-import { emptyDraft, escapeStep, forwardDraft, type Draft, indexOf, initialState, listKey, noMatchesText, reduce, savedDraft, searchLabel, withPending, type Fetching, type PendingAction, type Screen } from './store'
+import { emptyDraft, escapeStep, forwardDraft, type Draft, indexOf, initialState, listKey, noMatchesText, reduce, savedDraft, searchLabel, withPending, type Fetching, type PendingAction, type Screen, type Toast } from './store'
 
 const VIEWS: readonly View[] = ['inbox', 'spam', 'sent', 'drafts', 'snoozed']
 
@@ -84,6 +84,7 @@ export const App = () => {
   const [replyVersion, setReplyVersion] = useState(0)
   const outbox = useRef<{ readonly timer: ReturnType<typeof setTimeout>; readonly deliver: () => Promise<void>; readonly undo: () => void } | null>(null)
   const [outgoing, setOutgoing] = useState(false)
+  const [heldToast, setHeldToast] = useState<Toast | null>(null)
   const hold = (saved: SavedIn | null) => {
     if (saved) setLeaving((ids) => new Set(ids).add(saved.id))
   }
@@ -273,10 +274,10 @@ export const App = () => {
   }, [awaitingTags, refresh, loadApp])
 
   useEffect(() => {
-    if (!state.toast) return
+    if (!state.toast || state.toast === heldToast) return
     const timer = setTimeout(() => dispatch({ type: 'toast', toast: null }), TOAST_MS)
     return () => clearTimeout(timer)
-  }, [state.toast])
+  }, [state.toast, heldToast])
 
   const go = (next: Screen) => {
     if (latest.current.screen.kind === 'list') {
@@ -788,7 +789,15 @@ export const App = () => {
       {snoozing && <SnoozeMenu thread={snoozing} onChoose={(until) => snooze(snoozing, until)} onClose={() => setSnoozing(null)} />}
 
       {(outgoing || state.toast) && (
-        <div className="toasts">
+        <div
+          className="toasts"
+          onPointerEnter={() => setHeldToast(state.toast)}
+          onPointerLeave={() => setHeldToast(null)}
+          onFocus={() => setHeldToast(state.toast)}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setHeldToast(null)
+          }}
+        >
           {outgoing && (
             <p className="toast" role="status">
               Sending…
