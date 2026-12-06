@@ -568,6 +568,15 @@ img.avatar {
   min-width: 0;
 }
 
+.reply .field .label {
+  width: 24px;
+}
+
+.reply .suggestions {
+  left: 38px;
+  max-width: calc(100% - 38px);
+}
+
 .reply:not(:focus-within):not(.started) .name {
   font-weight: 400;
   color: var(--faint);
