@@ -129,13 +129,21 @@ Electrobun.events.on('reopen', present)
 
 const NOTIFIED_AT_ONCE = 3
 
+const notify = (note: Parameters<typeof Utils.showNotification>[0]): void => {
+  try {
+    Utils.showNotification(note)
+  } catch (error) {
+    console.error('Notification not shown:', error)
+  }
+}
+
 started.watchConversations(({ count, arrivals }) => {
   Dock.setBadge(count > 0 ? String(count) : '')
   for (const arrival of arrivals.slice(0, NOTIFIED_AT_ONCE)) {
-    Utils.showNotification({ title: arrival.who, subtitle: arrival.subject, body: arrival.text, showWhenFocused: false })
+    notify({ title: arrival.who, subtitle: arrival.subject, body: arrival.text, showWhenFocused: false })
   }
   const rest = arrivals.length - NOTIFIED_AT_ONCE
-  if (rest > 0) Utils.showNotification({ title: `${rest} more ${rest === 1 ? 'conversation' : 'conversations'}`, showWhenFocused: false })
+  if (rest > 0) notify({ title: `${rest} more ${rest === 1 ? 'conversation' : 'conversations'}`, showWhenFocused: false })
 })
 
 Utils.onNotificationClick(() => present())

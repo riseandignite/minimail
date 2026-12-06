@@ -630,7 +630,7 @@ const searchCache = (account: string, query: string, limit: number): StoredThrea
         ),
     )
     .toSorted((a, b) => last(b) - last(a))
-    .slice(0, limit)
+    .slice(0, Math.min(limit, PAGE_SIZE))
 }
 
 const listSnoozed = async (account: string): Promise<ThreadList> => {

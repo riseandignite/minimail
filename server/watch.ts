@@ -15,6 +15,7 @@ export interface Waiting {
 }
 
 const REMEMBERED = 5000
+const NEW_FOR_MS = 60 * 60_000
 
 const unread = (thread: Thread): boolean => {
   const last = thread.messages.at(-1)
@@ -33,13 +34,15 @@ const arrival = (thread: Thread): Arrival => ({
   text: modelText(thread.messages.at(-1)?.body ?? '').replace(/\s+/g, ' ').trim().slice(0, 200),
 })
 
-export const conversationWatcher = (): ((threads: readonly Thread[], listed: readonly string[]) => Waiting) => {
+export type Watcher = (threads: readonly Thread[], listed: readonly string[], now?: number) => Waiting
+
+export const conversationWatcher = (): Watcher => {
   const known = new Set<string>()
-  const watched = new Set<string>()
-  return (threads, listed) => {
-    const fresh = listed.filter((account) => !watched.has(account))
+  const watchedSince = new Map<string, number>()
+  return (threads, listed, now = Date.now()) => {
+    const fresh = listed.filter((account) => !watchedSince.has(account))
     for (const thread of threads) if (fresh.includes(thread.account) || !unread(thread)) known.add(keyOf(thread))
-    for (const account of fresh) watched.add(account)
+    for (const account of fresh) watchedSince.set(account, now)
     const current = threads.filter(waiting)
     const arrived = current.filter((thread) => !known.has(keyOf(thread)))
     for (const thread of arrived) known.add(keyOf(thread))
@@ -47,8 +50,16 @@ export const conversationWatcher = (): ((threads: readonly Thread[], listed: rea
       if (known.size <= REMEMBERED) break
       known.delete(old)
     }
-    return { count: current.length, arrivals: arrived.map(arrival) }
+    const isNew = (thread: Thread): boolean => {
+      const at = thread.messages.at(-1)?.at ?? 0
+      return at > (watchedSince.get(thread.account) ?? now) && now - at < NEW_FOR_MS
+    }
+    return { count: current.length, arrivals: arrived.filter(isNew).map(arrival) }
   }
 }
 
-export const waitsForTag = (threads: readonly Thread[]): boolean => threads.some((thread) => unread(thread) && !thread.tag)
+export const waitsForTag = (threads: readonly Thread[]): boolean =>
+  threads.some((thread) => {
+    const last = thread.messages.at(-1)
+    return unread(thread) && !thread.tag && last?.inInbox !== false && !last?.partial
+  })

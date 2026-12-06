@@ -39,6 +39,7 @@ import {
 import { demoAccounts, demoMailbox } from './demo'
 import { gmailbox, PART_ID } from './gmail'
 import { rankContacts } from './contacts'
+import { lastAt, listedUpTo } from './merge'
 import { logo } from './logos'
 import { forgetSnoozes, LONGEST_SNOOZE_MS, snooze, snoozedUntil, unsnooze, wakeSnoozes } from './snooze'
 import { conversationWatcher, waitsForTag, type Waiting } from './watch'
@@ -108,6 +109,7 @@ export const watchConversations = (report: (waiting: Waiting) => void): void => 
   const check = conversationWatcher()
   let timer: ReturnType<typeof setTimeout> | null = null
   let running = false
+  let again = false
   const later = (delay: number): void => {
     if (timer) clearTimeout(timer)
     timer = setTimeout(() => void tick(), delay)
@@ -123,14 +125,18 @@ export const watchConversations = (report: (waiting: Waiting) => void): void => 
       const threads = results.flatMap((result) => (result.status === 'fulfilled' ? result.value.threads : []))
       tagInBackground(threads)
       report(check(threads, listed.map((account) => account.id)))
-      if (tagMailEnabled() && waitsForTag(threads)) next = WATCH_WHILE_TAGGING_MS
+      if (tagMailEnabled() && Date.now() >= pausedUntil && !aiError && waitsForTag(threads)) next = WATCH_WHILE_TAGGING_MS
     } catch {
     } finally {
       running = false
-      later(next)
+      later(again ? WATCH_AFTER_ACTION_MS : next)
+      again = false
     }
   }
-  watchSoon = () => later(WATCH_AFTER_ACTION_MS)
+  watchSoon = () => {
+    if (running) again = true
+    else later(WATCH_AFTER_ACTION_MS)
+  }
   void tick()
 }
 
@@ -427,7 +433,6 @@ const VIEWS: readonly View[] = ['inbox', 'spam', 'sent', 'drafts', 'snoozed']
 const ACTIONS: readonly ThreadAction[] = ['archive', 'spam', 'inbox', 'read', 'unread']
 const UNSUBSCRIBE_VIA: readonly Unsubscribe['via'][] = ['post', 'mail', 'web']
 
-const lastAt = (thread: Thread): number => thread.messages.at(-1)?.at ?? thread.draft?.at ?? 0
 
 const state = async (): Promise<AppState> => {
   let googleReady = false
@@ -514,12 +519,14 @@ const listen = (hostname: string, port: number) => Bun.serve({
             : [],
         )
         failed.push(...loaded.flatMap((list) => (list.problem ? [list.problem] : [])))
-        const threads = loaded.flatMap((list) => list.threads).map(forPage).toSorted(
-          view === 'snoozed' && query === ''
-            ? (a, b) => (a.snoozedUntil ?? 0) - (b.snoozedUntil ?? 0)
-            : (a, b) => lastAt(b) - lastAt(a),
-        )
-        if (view === 'inbox' && query === '') tagInBackground(threads)
+        const bySnooze = view === 'snoozed' && query === ''
+        const cutoff = bySnooze ? 0 : listedUpTo(loaded)
+        const threads = loaded
+          .flatMap((list) => list.threads)
+          .filter((thread) => lastAt(thread) >= cutoff)
+          .map(forPage)
+          .toSorted(bySnooze ? (a, b) => (a.snoozedUntil ?? 0) - (b.snoozedUntil ?? 0) : (a, b) => lastAt(b) - lastAt(a))
+        if (view === 'inbox' && query === '') tagInBackground(threads.slice(0, PAGE_SIZE * wanted.length))
 
         const list: ThreadList = {
           threads,
