@@ -48,7 +48,14 @@ export const App = () => {
   const accounts = app?.accounts ?? []
   const searching = query !== null
   const key = listKey(state)
-  const threads = list?.threads ?? []
+  const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set())
+  const notLeaving = (thread: Thread): Thread | null => {
+    if (!thread.draft?.id || !leaving.has(thread.draft.id)) return thread
+    if (thread.messages.length === 0) return null
+    const { draft: _sent, ...rest } = thread
+    return rest
+  }
+  const threads = (list?.threads ?? []).flatMap((thread) => notLeaving(thread) ?? [])
   const cursor = Math.min(state.cursor, Math.max(0, threads.length - 1))
   const openThread = screen.kind === 'thread' ? screen.thread : undefined
   const labelOf = (id: string): string => accounts.find((account) => account.id === id)?.label ?? id
@@ -71,8 +78,22 @@ export const App = () => {
   const replyKey = (thread: Thread): string => `${thread.account}:${thread.id}`
   const [replyVersion, setReplyVersion] = useState(0)
   const outbox = useRef<{ readonly timer: ReturnType<typeof setTimeout>; readonly deliver: () => Promise<void>; readonly undo: () => void } | null>(null)
+  const [outgoing, setOutgoing] = useState(false)
+  const hold = (saved: SavedIn | null) => {
+    if (saved) setLeaving((ids) => new Set(ids).add(saved.id))
+  }
+  const release = (saved: SavedIn | null) => {
+    if (!saved) return
+    setLeaving((ids) => {
+      const next = new Set(ids)
+      next.delete(saved.id)
+      return next
+    })
+  }
 
-  const queueSend = (deliver: () => Promise<void>, undo: () => void) => {
+  const queueSend = (handed: Promise<SavedIn | null>, deliver: () => Promise<void>, undo: () => void) => {
+    void handed.then(hold)
+    const done = () => void handed.then(release)
     const before = outbox.current
     if (before) {
       clearTimeout(before.timer)
@@ -80,14 +101,29 @@ export const App = () => {
     }
     const entry = {
       timer: setTimeout(() => {
-        if (outbox.current === entry) outbox.current = null
-        void deliver()
+        if (outbox.current === entry) {
+          outbox.current = null
+          setOutgoing(false)
+        }
+        void entry.deliver()
       }, UNDO_SEND_MS),
-      deliver,
-      undo,
+      deliver: () => deliver().finally(done),
+      undo: () => {
+        done()
+        undo()
+      },
     }
     outbox.current = entry
-    dispatch({ type: 'toast', toast: { text: 'Sending…', sending: true } })
+    setOutgoing(true)
+  }
+
+  const undoSend = () => {
+    const entry = outbox.current
+    if (!entry) return
+    clearTimeout(entry.timer)
+    outbox.current = null
+    setOutgoing(false)
+    entry.undo()
   }
 
   const clock = useRef(0)
@@ -233,12 +269,12 @@ export const App = () => {
 
   useEffect(() => {
     if (!state.toast) return
-    const timer = setTimeout(() => dispatch({ type: 'toast', toast: null }), state.toast.sending ? UNDO_SEND_MS : TOAST_MS)
+    const timer = setTimeout(() => dispatch({ type: 'toast', toast: null }), TOAST_MS)
     return () => clearTimeout(timer)
   }, [state.toast])
 
   const go = (next: Screen) => {
-    if (screen.kind === 'list') {
+    if (latest.current.screen.kind === 'list') {
       listScroll.current = window.scrollY
       history.pushState(null, '')
     }
@@ -281,16 +317,7 @@ export const App = () => {
   const undo = async () => {
     const step = state.toast?.undo
     const restore = state.toast?.restore
-    const sending = state.toast?.sending === true
     dispatch({ type: 'toast', toast: null })
-    if (sending) {
-      const entry = outbox.current
-      if (!entry) return
-      clearTimeout(entry.timer)
-      outbox.current = null
-      entry.undo()
-      return
-    }
     if (restore) {
       await composeSaver.flush()
       composeSaver.restart(null, null)
@@ -324,6 +351,10 @@ export const App = () => {
   }
 
   const openSaved = async (thread: Thread) => {
+    if (thread.draft?.id && leaving.has(thread.draft.id)) {
+      dispatch({ type: 'toast', toast: { text: 'This draft is being sent.' } })
+      return
+    }
     if (thread.draft?.partial) {
       dispatch({ type: 'toast', toast: { text: 'This draft is too long to open here. Finish it in Gmail.' } })
       return
@@ -418,11 +449,27 @@ export const App = () => {
     void fetchFiles(forwarded.draft.key, forwarded.fetching)
   }
 
-  const restoreCompose = async (mail: Draft, saved: SavedIn | null) => {
+  const keepAside = async (mail: Draft, saved: SavedIn | null, why: string) => {
+    const kept =
+      saved ??
+      (await api
+        .saveDraft(mail)
+        .then((result) => ({ id: result.id, account: mail.account }))
+        .catch(() => null))
+    dispatch({ type: 'toast', toast: kept ? { text: `${why} It is in Drafts.` } : { text: why, restore: mail } })
+  }
+
+  const restoreCompose = async (mail: Draft, saved: SavedIn | null, failure: string | null) => {
+    if (!isBlank(latest.current.draft)) {
+      await keepAside(mail, saved, failure ? `Not sent: ${failure}` : 'Not sent.')
+      void refresh()
+      return
+    }
     await composeSaver.flush()
     composeSaver.restart(saved, null)
     dispatch({ type: 'draft', draft: { ...mail, key: crypto.randomUUID() } })
     if (latest.current.screen.kind !== 'compose') go({ kind: 'compose' })
+    if (failure) dispatch({ type: 'toast', toast: { text: `Not sent: ${failure}` } })
   }
 
   const sendDraft = () => {
@@ -431,6 +478,7 @@ export const App = () => {
     dispatch({ type: 'draft', draft: emptyDraft(mail.account) })
     back()
     queueSend(
+      handed,
       async () => {
         const saved = await handed
         try {
@@ -439,12 +487,11 @@ export const App = () => {
           forgetContacts()
           dispatch({ type: 'toast', toast: { text: 'Sent' } })
         } catch (error) {
-          await restoreCompose(mail, saved)
-          dispatch({ type: 'toast', toast: { text: `Not sent: ${errorText(error)}` } })
+          await restoreCompose(mail, saved, errorText(error))
         }
-        void refresh()
+        await refresh()
       },
-      () => void handed.then((saved) => restoreCompose(mail, saved)),
+      () => void handed.then((saved) => restoreCompose(mail, saved, null)),
     )
   }
 
@@ -464,12 +511,29 @@ export const App = () => {
       return current.kind === 'thread' && current.thread.account === thread.account && current.thread.id === thread.id
     }
     const restore = (shown: Thread, draft: ReplyDraft) => {
-      replies.current.set(replyKey(thread), draft)
+      const key = replyKey(thread)
+      const newer = replies.current.get(key)
+      const writing = newer !== undefined && (newer.body.trim() !== '' || newer.files.length > 0)
+      if (writing && newer.saved && draft.saved) void api.deleteDraft(draft.saved.account, draft.saved.id).catch(() => undefined)
+      replies.current.set(
+        key,
+        writing
+          ? {
+              ...newer,
+              body: `${draft.body.trimEnd()}\n\n${newer.body}`,
+              files: [...draft.files, ...newer.files],
+              saved: newer.saved ?? draft.saved,
+              unsaved: true,
+              ...(draft.note ? { note: draft.note } : {}),
+            }
+          : { ...draft, at: Date.now(), ...(draft.saved ? { savedAt: Date.now() } : {}) },
+      )
       setReplyVersion((version) => version + 1)
       if (stillOpen()) dispatch({ type: 'screen', screen: { kind: 'thread', thread: shown } })
       else go({ kind: 'thread', thread: shown })
     }
     queueSend(
+      handed,
       async () => {
         const saved = await handed
         try {
@@ -488,7 +552,7 @@ export const App = () => {
             note: `Not sent: ${errorText(error)}`,
           })
         }
-        void refresh()
+        await refresh()
       },
       () => void handed.then((saved) => restore(thread, { body, files, people, saved })),
     )
@@ -648,7 +712,7 @@ export const App = () => {
       {screen.kind === 'thread' && openThread && (
         <Reader
           key={`${openThread.account}:${openThread.id}:${replyVersion}`}
-          thread={openThread}
+          thread={notLeaving(openThread) ?? openThread}
           accountLabel={labelOf(openThread.account)}
           signature={accounts.find((account) => account.id === openThread.account)?.signature ?? ''}
           header={header}
@@ -684,15 +748,27 @@ export const App = () => {
 
       {snoozing && <SnoozeMenu thread={snoozing} onChoose={(until) => snooze(snoozing, until)} onClose={() => setSnoozing(null)} />}
 
-      {state.toast && (
-        <p className="toast" role="status">
-          {state.toast.text}
-          {(state.toast.undo || state.toast.restore || state.toast.sending) && (
-            <button type="button" onClick={() => void undo()}>
-              Undo
-            </button>
+      {(outgoing || state.toast) && (
+        <div className="toasts">
+          {outgoing && (
+            <p className="toast" role="status">
+              Sending…
+              <button type="button" onClick={undoSend}>
+                Undo
+              </button>
+            </p>
           )}
-        </p>
+          {state.toast && (
+            <p className="toast" role="status">
+              {state.toast.text}
+              {(state.toast.undo || state.toast.restore) && (
+                <button type="button" onClick={() => void undo()}>
+                  Undo
+                </button>
+              )}
+            </p>
+          )}
+        </div>
       )}
     </div>
   )

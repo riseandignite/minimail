@@ -239,7 +239,7 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
   }
   const saver = useDraftSaver(
     replyFields(thread, { body: reply, people, files }),
-    { saved: start.saved, content: replyFields(thread, start) },
+    { saved: start.saved, content: start.unsaved ? null : replyFields(thread, start) },
     {
       paused: loadingFiles || frozen,
       onSaved: (saved) => {

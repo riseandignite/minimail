@@ -27,6 +27,7 @@ export interface ReplyDraft {
   readonly note?: string
   readonly at?: number
   readonly savedAt?: number
+  readonly unsaved?: boolean
 }
 
 export const defaultPeople = (thread: Thread): Recipients => ({ to: thread.replyTo ?? '', cc: thread.replyCc ?? '' })

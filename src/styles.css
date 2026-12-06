@@ -879,13 +879,21 @@ img.avatar {
   margin-left: auto;
 }
 
-.toast {
+.toasts {
   position: sticky;
   bottom: 20px;
   align-self: flex-start;
   display: flex;
-  gap: 14px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
   margin: auto 0 0 -10px;
+}
+
+.toast {
+  display: flex;
+  gap: 14px;
+  margin: 0;
   padding: 7px 10px;
   border-radius: 7px;
   background: var(--paper);
@@ -1034,7 +1042,7 @@ img.avatar {
     grid-row: 2;
   }
 
-  .toast {
+  .toasts {
     bottom: calc(58px + env(safe-area-inset-bottom));
   }
 }
