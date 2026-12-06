@@ -253,6 +253,52 @@ const TOOLS: readonly Tool[] = [
     },
   },
   {
+    name: 'create_draft',
+    description:
+      'Save a draft for the user to check and send from Minimail. Nothing is sent. ' +
+      "With thread_id it is a reply in that thread: it waits in the thread's reply box and goes to the thread's reply recipients unless you give to and cc. " +
+      'Without thread_id it is a new email in Drafts. Plain text only, no attachments. The signature is added when the user sends it. ' +
+      'A thread that already has a draft is left alone, since the user may be writing it.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        account: { ...ACCOUNT_ARG, description: 'The account the draft is from.' },
+        thread_id: { ...THREAD_ARG, description: 'Thread id, from search_threads, to draft a reply in. Leave out for a new email.' },
+        to: { type: 'string', description: 'Addresses, separated by commas.' },
+        cc: { type: 'string' },
+        bcc: { type: 'string' },
+        subject: { type: 'string', description: 'For a new email. A reply keeps the thread subject.' },
+        body: { type: 'string', description: 'Plain text.' },
+      },
+      required: ['account', 'body'],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    run: async (context, args) => {
+      const from = account(context, args)
+      const body = str(args, 'body')
+      if (body.length > MAX_BODY) throw new ToolError('The body is too long.')
+      const thread = args.thread_id === undefined ? null : await context.mailbox.thread(from.id, threadId(args))
+      if (args.thread_id !== undefined && !thread) throw new ToolError('Unknown thread id.')
+      if (thread?.draft) throw new ToolError('Nothing was saved: this thread already has a draft, which the user may be writing.')
+      const given = args.to !== undefined || args.cc !== undefined
+      const to = given || !thread ? addresses(args, 'to', 'To') : thread.replyTo ?? ''
+      const cc = given || !thread ? addresses(args, 'cc', 'Cc') : thread.replyCc ?? ''
+      await context.mailbox.saveDraft(from.id, {
+        ...(thread ? { threadId: thread.id } : {}),
+        to,
+        cc,
+        bcc: addresses(args, 'bcc', 'Bcc'),
+        subject: thread ? thread.subject : str(args, 'subject', false).replace(/[\r\n]+/g, ' ').slice(0, 900),
+        body,
+        files: [],
+      })
+      const people = to === '' ? 'no one yet' : to
+      return thread
+        ? `Saved a reply draft to ${people} in "${thread.subject}". Nothing was sent: it waits in the thread's reply box in Minimail.`
+        : `Saved a draft from ${from.email} to ${people}. Nothing was sent: it waits in Drafts in Minimail.`
+    },
+  },
+  {
     name: 'update_thread',
     description:
       'Archive a thread, move it to spam or back to the inbox, or mark it read or unread. Archiving only takes it out of the inbox; nothing is deleted.',
@@ -302,6 +348,7 @@ const answer = async (context: McpContext, message: unknown): Promise<object | n
         instructions:
           'Minimail gives access to every Gmail account connected to it. Start with list_accounts or search_threads, then read_thread. ' +
           'send_email and reply_to_thread send at once and cannot be taken back, so make sure the user wants that message sent. ' +
+          'When the user should look first, use create_draft: it saves the message in Minimail for them to send. ' +
           UNTRUSTED,
       })
     }

@@ -104,7 +104,7 @@ test('the command agents run speaks MCP over stdio, and refuses a socket in a fo
   ])
   expect(answers.map((answer) => answer.id)).toEqual([1, 2])
   expect(answers[0].result.protocolVersion).toBe('2025-06-18')
-  expect(answers[1].result.tools.length).toBe(6)
+  expect(answers[1].result.tools.length).toBe(7)
 
   const missing = await ask([{ jsonrpc: '2.0', id: 3, method: 'ping' }], [args[0]!, '--socket', socket + '.gone'])
   expect(missing[0].error.message).toContain('not running')
@@ -122,7 +122,7 @@ test('an agent can list, search, read, reply to and send mail', () => withServer
   const { socket } = await switchOn(origin)
   const { result: { tools } } = await (await rpc(socket, 'tools/list')).json()
   expect(tools.map((tool: { name: string }) => tool.name)).toEqual(
-    ['list_accounts', 'search_threads', 'read_thread', 'send_email', 'reply_to_thread', 'update_thread'])
+    ['list_accounts', 'search_threads', 'read_thread', 'send_email', 'reply_to_thread', 'create_draft', 'update_thread'])
 
   expect(JSON.parse((await call(socket, 'list_accounts', {})).text)).toEqual([{ id: owner, email: owner, label: 'Owner' }])
   const listed = JSON.parse((await call(socket, 'search_threads', {})).text)
@@ -158,6 +158,28 @@ test('an agent can list, search, read, reply to and send mail', () => withServer
 
   expect((await call(socket, 'update_thread', { account: owner, thread_id: 't1', action: 'archive' })).isError).toBe(false)
   expect((await call(socket, 'update_thread', { account: owner, thread_id: 't1', action: 'delete' })).isError).toBe(true)
+}))
+
+test('an agent can leave a draft, new or in a thread, without sending anything', () => withServer(async (dir, origin) => {
+  const { socket } = await switchOn(origin)
+  const drafted = () => readFileSync(join(dir, 'drafted'), 'utf8')
+
+  const fresh = await call(socket, 'create_draft', { account: owner, to: 'friend@example.test', subject: 'Plans\r\nBcc: x@evil.test', body: 'Shall we?' })
+  expect(fresh).toEqual({ text: `Saved a draft from ${owner} to friend@example.test. Nothing was sent: it waits in Drafts in Minimail.`, isError: false })
+  expect(drafted()).toContain('To: friend@example.test')
+  expect(drafted()).toContain('Subject: Plans Bcc: x@evil.test')
+  expect(drafted()).not.toContain('\r\nBcc:')
+  expect(drafted()).toContain(Buffer.from('Shall we?').toString('base64'))
+
+  rmSync(join(dir, 'drafted'))
+  const reply = await call(socket, 'create_draft', { account: owner, thread_id: 't0', body: 'Friday works.' })
+  expect(reply.text).toBe('Saved a reply draft to original@example.test in "Meeting notes". Nothing was sent: it waits in the thread\'s reply box in Minimail.')
+  expect(drafted()).toContain('"threadId":"t0"')
+  expect(drafted()).toContain('Subject: Re: Meeting notes')
+
+  expect((await call(socket, 'create_draft', { account: owner, to: 'not an address', body: 'x' })).isError).toBe(true)
+  expect((await call(socket, 'create_draft', { account: owner, thread_id: '../drafts', body: 'x' })).isError).toBe(true)
+  expect(existsSync(join(dir, 'sent'))).toBe(false)
 }))
 
 test('a reply goes only to the person the agent read, even after the thread is fetched again', () => withServer(async (dir, origin) => {

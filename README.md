@@ -18,7 +18,8 @@ you actually want.
 - summaries, reply drafts and tags from claude, with no api key.
 - the mac app counts unread conversations in the dock and notifies you of new
   ones, not of newsletters or receipts. this needs tagging on.
-- claude code, codex and other agents can search, read and send your mail.
+- claude code, codex and other agents can search and read your mail, send it,
+  or leave drafts for you to check and send.
 - mail opens as plain text, and senders can't see that you opened it.
 - unsubscribe from a newsletter in one click.
 - runs on your mac. no minimail server, account or analytics.

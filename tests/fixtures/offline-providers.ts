@@ -41,6 +41,10 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     log('uploaded', url.search + ' ' + await new Response(init?.body).text())
     return Response.json({ id: 'sent' })
   }
+  if (path === '/upload/drafts') {
+    log('drafted', url.search + ' ' + await new Response(init?.body).text())
+    return Response.json({ id: 'd-' + Date.now(), message: { id: 'd-message' } })
+  }
   if (path === '/messages/send') {
     log('sent', String(init?.body))
     return Response.json({ id: 'sent' })
