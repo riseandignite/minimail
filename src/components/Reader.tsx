@@ -284,6 +284,7 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
   const ccField = useId()
   const [reviewRecipients, setReviewRecipients] = useState(start.review === true)
   const [busy, setBusy] = useState<'drafting' | 'sending' | null>(null)
+  const replyForm = useRef<HTMLFormElement>(null)
   const [note, setNote] = useState<string | null>(
     frozen ? 'This thread has a draft too long to open here. Finish it in Gmail.' : start.note ?? null,
   )
@@ -315,6 +316,7 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
   }
 
   const runDraft = async () => {
+    if (busy !== null || frozen) return
     setBusy('drafting')
     setNote(null)
     try {
@@ -323,6 +325,7 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
       setNote(`No draft: ${errorText(error)}`)
     }
     setBusy(null)
+    replyForm.current?.querySelector('textarea')?.focus()
   }
 
   const blocked = reply.trim() === '' || people.to.trim() === '' || busy !== null || reviewRecipients || loadingFiles || frozen
@@ -448,7 +451,8 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
 
         {!thread.inSpam && (
           <form
-            className={reply === '' && files.length === 0 ? 'reply' : 'reply started'}
+            ref={replyForm}
+            className={reply === '' && files.length === 0 && busy === null ? 'reply' : 'reply started'}
             onSubmit={(event) => {
               event.preventDefault()
               void send()
@@ -482,7 +486,8 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
               id="reply"
               value={reply}
               placeholder={firstName ? `Reply to ${firstName}` : 'Reply'}
-              disabled={busy !== null || frozen}
+              disabled={frozen}
+              readOnly={busy !== null}
               onChange={setReply}
               onKeyDown={(event) => {
                 if (!(event.metaKey || event.ctrlKey)) return
@@ -499,13 +504,13 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
             {signature !== '' && <Signature text={signature} />}
             <div className="reply-more">
               {forwardButton}
-              <Files files={files} disabled={busy !== null} onChange={setFiles} />
+              <Files files={files} disabled={frozen} onChange={setFiles} />
             </div>
             <div className="reply-actions">
               <button type="submit" className="strong" disabled={blocked}>
                 {loadingFiles ? 'Attaching…' : 'Send'}
               </button>
-              <button type="button" onClick={() => void runDraft()} disabled={busy !== null}>
+              <button type="button" onClick={() => void runDraft()} disabled={busy !== null || frozen}>
                 {busy === 'drafting' ? 'Drafting…' : 'Draft'}
               </button>
               <span className="hint">{note ?? 'Jot a few words, then Draft writes the full reply.'}</span>
