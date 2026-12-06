@@ -177,6 +177,11 @@ test('an agent can leave a draft, new or in a thread, without sending anything',
   expect(drafted()).toContain('"threadId":"t0"')
   expect(drafted()).toContain('Subject: Re: Meeting notes')
 
+  rmSync(join(dir, 'drafted'))
+  const copied = await call(socket, 'create_draft', { account: owner, thread_id: 't0', cc: 'boss@example.test', body: 'Adding my boss.' })
+  expect(copied.text).toStartWith('Saved a reply draft to original@example.test in')
+  expect(drafted()).toContain('Cc: boss@example.test')
+
   expect((await call(socket, 'create_draft', { account: owner, to: 'not an address', body: 'x' })).isError).toBe(true)
   expect((await call(socket, 'create_draft', { account: owner, thread_id: '../drafts', body: 'x' })).isError).toBe(true)
   expect(existsSync(join(dir, 'sent'))).toBe(false)

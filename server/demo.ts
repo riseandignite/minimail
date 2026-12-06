@@ -237,6 +237,7 @@ export const demoMailbox: Mailbox = {
       ? threads.find((thread) => thread.account === account && thread.id === draft.threadId)
       : threads.find((thread) => thread.account === account && draft.id !== undefined && thread.draft?.id === draft.id)
     if (draft.threadId && !owner) throw new Error('Thread not found.')
+    if (draft.fresh && owner?.draft) throw new Error('This thread already has a draft.')
     const id = owner?.draft?.id ?? draft.id ?? crypto.randomUUID()
     const saved = draftOf(draft, id)
     if (owner) {

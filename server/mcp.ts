@@ -2,6 +2,7 @@ import { segments } from '../shared/links'
 import { displayedReplyTarget, TAGS, type Account, type Thread, type ThreadAction, type View } from '../shared/types'
 import { kv, signed } from './db'
 import { ReplyChanged, type Mailbox } from './mailbox'
+import { unsnooze } from './snooze'
 import { quoted, recipients } from './text'
 
 export const agentsEnabled = (): boolean => kv.flag('agents', false)
@@ -280,10 +281,12 @@ const TOOLS: readonly Tool[] = [
       const thread = args.thread_id === undefined ? null : await context.mailbox.thread(from.id, threadId(args))
       if (args.thread_id !== undefined && !thread) throw new ToolError('Unknown thread id.')
       if (thread?.draft) throw new ToolError('Nothing was saved: this thread already has a draft, which the user may be writing.')
-      const given = args.to !== undefined || args.cc !== undefined
-      const to = given || !thread ? addresses(args, 'to', 'To') : thread.replyTo ?? ''
-      const cc = given || !thread ? addresses(args, 'cc', 'Cc') : thread.replyCc ?? ''
+      const field = (name: 'to' | 'cc', label: string, fallback: string | undefined): string =>
+        args[name] !== undefined || !thread ? addresses(args, name, label) : addresses({ [name]: fallback ?? '' }, name, label)
+      const to = field('to', 'To', thread?.replyTo)
+      const cc = field('cc', 'Cc', thread?.replyCc)
       await context.mailbox.saveDraft(from.id, {
+        fresh: true,
         ...(thread ? { threadId: thread.id } : {}),
         to,
         cc,
@@ -311,7 +314,9 @@ const TOOLS: readonly Tool[] = [
     run: async (context, args) => {
       const action = ACTIONS.find((each) => each === args.action)
       if (!action) throw new ToolError(`"action" must be one of ${ACTIONS.join(', ')}.`)
-      await context.mailbox.act(account(context, args).id, threadId(args), action)
+      const id = account(context, args).id
+      await context.mailbox.act(id, threadId(args), action)
+      if (action === 'inbox' || action === 'spam') unsnooze(id, threadId(args))
       return `Done: ${action}.`
     },
   },
