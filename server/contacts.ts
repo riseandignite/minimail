@@ -39,15 +39,13 @@ export const rankContacts = (threads: readonly (readonly Written[])[], own: Read
       at: Math.max(seen?.at ?? 0, at),
     })
   }
-  for (const messages of threads) {
-    if (!messages.some((message) => message.mine)) continue
-    for (const message of messages) {
-      if (message.mine) {
-        for (const address of parseAddresses(`${message.to}, ${message.cc}`)) count(address.name, address.email, SENT_TO, message.at)
-      } else {
-        count(message.name, message.email, HEARD_FROM, message.at)
-      }
-    }
+  const written = threads.filter((messages) => messages.some((message) => message.mine))
+  for (const message of written.flat()) {
+    if (!message.mine) continue
+    for (const address of parseAddresses(`${message.to}, ${message.cc}`)) count(address.name, address.email, SENT_TO, message.at)
+  }
+  for (const message of written.flat()) {
+    if (!message.mine && tallies.has(message.email.trim().toLowerCase())) count(message.name, message.email, HEARD_FROM, message.at)
   }
   return [...tallies.values()]
     .toSorted((a, b) => b.score - a.score || b.at - a.at)

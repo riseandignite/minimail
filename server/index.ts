@@ -776,6 +776,7 @@ const listen = (hostname: string, port: number) => Bun.serve({
           forgetSnoozes(id)
           forgetSignature(id)
         })()
+        knownContacts = null
         return json({ app: await state(), revoked, credentialsRemoved })
       }),
     },

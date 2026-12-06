@@ -6,13 +6,14 @@ const sent = (to: string, at: number, cc = ''): Written => ({ mine: true, name: 
 const heard = (name: string, email: string, at: number): Written => ({ mine: false, name, email, to: 'john@me.test', cc: '', at })
 const own = new Set(['john@me.test'])
 
-test('people you write to rank above people who only wrote to you, and threads you never wrote in are left out', () => {
+test('only people you write to are suggested, ranked by how often, with the newest name they use', () => {
   const ranked = rankContacts(
     [
       [heard('Ana Ruiz', 'ana@x.test', 1), sent('Ana Ruiz <ana@x.test>', 2, 'Bo Kim <bo@x.test>')],
       [sent('"Ana R." <ANA@x.test>', 5)],
       [heard('Cy Lee', 'cy@x.test', 9), sent('cy@x.test', 3)],
       [heard('Stranger', 'stranger@x.test', 10)],
+      [heard('Lurker', 'lurker@x.test', 11), sent('ana@x.test', 12)],
     ],
     own,
   )

@@ -29,10 +29,10 @@ export const AddressInput = ({ id, value, autoFocus, onChange }: Props) => {
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
-    if (matches.length === 0 || event.metaKey || event.ctrlKey || event.altKey) return
+    if (matches.length === 0 || event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || event.altKey) return
     const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
     if (step !== 0) setActive((shown + step + matches.length) % matches.length)
-    else if (event.key === 'Enter' || event.key === 'Tab') choose(shown)
+    else if (event.key === 'Enter' || (event.key === 'Tab' && !event.shiftKey)) choose(shown)
     else if (event.key === 'Escape') setDismissed(true)
     else return
     event.preventDefault()
