@@ -14,13 +14,20 @@ const daysBetween = (earlier: number, later: number): number =>
 const clock = (time: number): string =>
   new Date(time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 
+const sameYear = (time: number, now: number): boolean => new Date(time).getFullYear() === new Date(now).getFullYear()
+
+const calendarDate = (time: number, now: number): string =>
+  new Date(time).toLocaleDateString([], sameYear(time, now)
+    ? { month: 'short', day: 'numeric' }
+    : { month: 'short', day: 'numeric', year: 'numeric' })
+
 export const formatShort = (time: number, now: number = Date.now()): string => {
   const days = daysBetween(time, now)
   if (days === 0) return clock(time)
   if (days === 1) return 'Yesterday'
   if (days === -1) return 'Tomorrow'
   if (Math.abs(days) < 7) return new Date(time).toLocaleDateString([], { weekday: 'short' })
-  return new Date(time).toLocaleDateString([], { month: 'short', day: 'numeric' })
+  return calendarDate(time, now)
 }
 
 export const formatFull = (time: number, now: number = Date.now()): string => {
@@ -34,7 +41,7 @@ export const formatAhead = (time: number, now: number = Date.now()): string => {
   if (days <= 0) return `today, ${clock(time)}`
   if (days === 1) return `tomorrow, ${clock(time)}`
   if (days < 7) return `${new Date(time).toLocaleDateString([], { weekday: 'long' })}, ${clock(time)}`
-  return `${new Date(time).toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${clock(time)}`
+  return `${calendarDate(time, now)}, ${clock(time)}`
 }
 
 export const formatSize = (bytes: number): string => {

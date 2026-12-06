@@ -6,9 +6,10 @@ interface Props {
   readonly value: string
   readonly autoFocus?: boolean
   readonly onChange: (value: string) => void
+  readonly onEnter?: () => void
 }
 
-export const AddressInput = ({ id, value, autoFocus, onChange }: Props) => {
+export const AddressInput = ({ id, value, autoFocus, onChange, onEnter }: Props) => {
   const contacts = useContacts()
   const list = useId()
   const [focused, setFocused] = useState(false)
@@ -28,15 +29,26 @@ export const AddressInput = ({ id, value, autoFocus, onChange }: Props) => {
     if (contact) change(withChosen(value, contact))
   }
 
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
-    if (matches.length === 0 || event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || event.altKey) return
-    const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
+  const steer = (key: string, shift: boolean): boolean => {
+    const step = key === 'ArrowDown' ? 1 : key === 'ArrowUp' ? -1 : 0
     if (step !== 0) setActive((shown + step + matches.length) % matches.length)
-    else if (event.key === 'Enter' || (event.key === 'Tab' && !event.shiftKey)) choose(shown)
-    else if (event.key === 'Escape') setDismissed(true)
-    else return
-    event.preventDefault()
-    event.stopPropagation()
+    else if (key === 'Enter' || (key === 'Tab' && !shift)) choose(shown)
+    else if (key === 'Escape') setDismissed(true)
+    else return false
+    return true
+  }
+
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
+    if (event.nativeEvent.isComposing) return
+    const plain = !event.metaKey && !event.ctrlKey && !event.altKey
+    if (plain && matches.length > 0) {
+      if (!steer(event.key, event.shiftKey)) return
+      event.preventDefault()
+      event.stopPropagation()
+    } else if (event.key === 'Enter') {
+      event.preventDefault()
+      if (plain) onEnter?.()
+    }
   }
 
   return (

@@ -3,7 +3,7 @@ const MIDDLE = '\u0002'
 const END = '\u0003'
 
 const MARKED = /\u0001([^\u0002\u0003]*)\u0002([^\u0003]*)\u0003/g
-const BARE_URL = /https?:\/\/[^\s<>"')\]]+/g
+const BARE_URL = /https?:\/\/[^\s<>"'\]]+/g
 
 export type Segment =
   | { readonly kind: 'text'; readonly text: string }
@@ -51,17 +51,34 @@ export const encodeLink = (label: string, href: string): string => {
 }
 
 const NAMED_SITE = /[\p{L}\p{M}\p{N}.\u3002\uff0e\uff61-]+/gu
+const DOT = /[.\u3002\uff0e\uff61]/u
+const EDGE_DOTS = /^[.\u3002\uff0e\uff61]+|[.\u3002\uff0e\uff61]+$/gu
+const WORD_ENDING = /^(?:\p{L}[\p{L}\p{M}\p{N}-]+|xn--[a-z\d-]+)$/iu
+const ADDRESS_PART = /^(?:0x[\da-f]+|\d+)$/i
+
+const looksLikeSite = (token: string): boolean => {
+  const parts = token.split(DOT)
+  if (parts.length < 2) return false
+  return WORD_ENDING.test(parts.at(-1) ?? '') || (parts.length === 4 && parts.every((part) => ADDRESS_PART.test(part)))
+}
+
+const sameSite = (host: string): string => host.replace(/\.$/, '').replace(/^www\./, '')
+
+const namedSites = (label: string): (string | null)[] =>
+  [...label.matchAll(NAMED_SITE)]
+    .map(([name]) => name.replace(EDGE_DOTS, ''))
+    .filter(looksLikeSite)
+    .map((token) => {
+      const host = parseUrl('https://' + token)?.hostname
+      return host ? sameSite(host) : null
+    })
 
 export const disguisedHost = (label: string, href: string): string | null => {
   const url = parseUrl(href)
   if (!url || !['http:', 'https:'].includes(url.protocol)) return null
   const real = url.hostname.replace(/\.$/, '')
   if (url.username || url.password) return real
-  for (const [name] of label.matchAll(NAMED_SITE)) {
-    const token = name.replace(/^[.\u3002\uff0e\uff61]+|[.\u3002\uff0e\uff61]+$/gu, '')
-    if (/[.\u3002\uff0e\uff61]/u.test(token) && parseUrl('https://' + token)?.hostname !== real) return real
-  }
-  return null
+  return namedSites(label).some((site) => site !== sameSite(real)) ? real : null
 }
 
 export const plainText = (body: string): string => body.replace(MARKED, (_match, label: string, href: string) => {
@@ -72,11 +89,27 @@ export const plainText = (body: string): string => body.replace(MARKED, (_match,
 export const forwardText = (body: string): string =>
   body.replace(MARKED, (_match, label: string, href: string) => (label.trim() === href ? href : `${label} <${href}>`))
 
+const TRAILING_PUNCTUATION = '.,;:!?'
+
+const count = (text: string, char: string): number => text.split(char).length - 1
+
+const withoutTrailing = (url: string): string => {
+  let end = url.length
+  let unclosed = count(url, '(') - count(url, ')')
+  while (end > 0) {
+    const last = url[end - 1] ?? ''
+    if (last === ')' && unclosed < 0) unclosed += 1
+    else if (!TRAILING_PUNCTUATION.includes(last)) break
+    end -= 1
+  }
+  return url.slice(0, end)
+}
+
 const linkifyBare = (text: string): Segment[] => {
   const segments: Segment[] = []
   let position = 0
   for (const match of text.matchAll(BARE_URL)) {
-    const shown = match[0].replace(/[.,;:!?]+$/, '')
+    const shown = withoutTrailing(match[0])
     const href = cleanHref(shown)
     if (!href) continue
     if (match.index > position) segments.push({ kind: 'text', text: text.slice(position, match.index) })
@@ -115,7 +148,6 @@ export const modelText = (body: string): string => segments(body).map((segment) 
   const warning = disguisedHost(segment.text, segment.href)
   const url = parseUrl(segment.href)
   if (!url || !['https:', 'http:'].includes(url.protocol)) return label
-  const mentionsHost = [...label.matchAll(NAMED_SITE)].some(([name]) =>
-    name.includes('.') && parseUrl('https://' + name)?.hostname === url.hostname)
+  const mentionsHost = namedSites(label).includes(sameSite(url.hostname))
   return warning || !mentionsHost ? label + ' (goes to ' + url.hostname + ')' : label
 }).join('')

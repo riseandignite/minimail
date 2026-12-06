@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { Thread, ThreadList } from '../shared/types'
-import { forwardDraft, initialState, reduce, withPending, type State } from '../src/store'
+import { escapeStep, forwardDraft, initialState, noMatchesText, reduce, searchLabel, withPending, type State } from '../src/store'
 
 const thread = (id: string, unread: boolean): Thread => ({
   id,
@@ -88,4 +88,19 @@ test('a forward carries the whole conversation, newest first, and the latest mes
   expect(draft.body).toContain('Date: day 1\nSubject: Plans\n\nfirst text')
   expect(fetching.messageId).toBe('second')
   expect(fetching.attachments.map((file) => file.name)).toEqual(['second.pdf'])
+})
+
+test('Escape leaves an open screen before it closes the search', () => {
+  expect(escapeStep('thread', true)).toBe('back')
+  expect(escapeStep('thread', false)).toBe('back')
+  expect(escapeStep('compose', true)).toBe('back')
+  expect(escapeStep('list', true)).toBe('closeSearch')
+  expect(escapeStep('list', false)).toBe('nothing')
+})
+
+test('search names the account it is limited to', () => {
+  expect(searchLabel(null)).toBe('Search all mail')
+  expect(searchLabel('john.doe')).toBe('Search john.doe')
+  expect(noMatchesText('dinner', null)).toBe('No mail matches “dinner”.')
+  expect(noMatchesText('dinner', 'john.doe')).toBe('No mail in john.doe matches “dinner”.')
 })

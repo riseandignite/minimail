@@ -80,7 +80,7 @@ export const kv = {
   },
 }
 
-const PARSER_VERSION = '4'
+const PARSER_VERSION = '5'
 export const upgradeMailCache = db.transaction(() => {
   if (kv.get('mail_parser_version') === PARSER_VERSION) return
   db.exec('DELETE FROM threads; DELETE FROM ai')

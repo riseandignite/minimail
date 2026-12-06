@@ -11,7 +11,7 @@ import { ThreadList } from './components/ThreadList'
 import { defaultPeople, isBlank, useDraftSaver, type ReplyDraft, type SavedIn } from './drafts'
 import { forgetContacts } from './contacts'
 import { formatAhead } from './format'
-import { emptyDraft, forwardDraft, type Draft, indexOf, initialState, listKey, reduce, savedDraft, withPending, type Fetching, type PendingAction, type Screen } from './store'
+import { emptyDraft, escapeStep, forwardDraft, type Draft, indexOf, initialState, listKey, noMatchesText, reduce, savedDraft, searchLabel, withPending, type Fetching, type PendingAction, type Screen } from './store'
 
 const VIEWS: readonly View[] = ['inbox', 'spam', 'sent', 'drafts', 'snoozed']
 
@@ -34,6 +34,10 @@ const DONE: ReadonlySet<ThreadAction> = new Set(['archive', 'spam', 'inbox'])
 
 const isTyping = (target: EventTarget | null): boolean =>
   target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
+
+const ACTS_ON_ENTER = 'button, a[href], select, summary, [role="dialog"]'
+
+const actsOnEnter = (target: EventTarget | null): boolean => target instanceof Element && target.closest(ACTS_ON_ENTER) !== null
 
 export const App = () => {
   const [state, dispatch] = useReducer(reduce, undefined, initialState)
@@ -573,15 +577,34 @@ export const App = () => {
     )
   }
 
+  const keyboardFocus = useRef<EventTarget | null>(null)
+  useEffect(() => {
+    const onFocusIn = (event: FocusEvent) => {
+      keyboardFocus.current = event.target instanceof Element && event.target.matches(':focus-visible') ? event.target : null
+    }
+    const onFocusOut = () => {
+      keyboardFocus.current = null
+    }
+    window.addEventListener('focusin', onFocusIn)
+    window.addEventListener('focusout', onFocusOut)
+    return () => {
+      window.removeEventListener('focusin', onFocusIn)
+      window.removeEventListener('focusout', onFocusOut)
+    }
+  }, [])
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (snoozing) return
       if (event.key === 'Escape') {
         if (isTyping(event.target)) (event.target as HTMLElement).blur()
-        if (searching) dispatch({ type: 'query', query: null })
-        else if (screen.kind !== 'list') back()
+        const step = escapeStep(screen.kind, searching)
+        if (step === 'back') back()
+        else if (step === 'closeSearch') dispatch({ type: 'query', query: null })
         return
       }
       if (isTyping(event.target) || event.metaKey || event.ctrlKey || event.altKey) return
+      if (event.key === 'Enter' && event.target === keyboardFocus.current && actsOnEnter(event.target)) return
 
       const target = openThread ?? (screen.kind === 'list' ? threads[cursor] : undefined)
       const move = (offset: number) => {
@@ -640,7 +663,8 @@ export const App = () => {
   }
 
   const mixed = state.account === 'all' && accounts.length > 1
-  const emptyText = searching && query.trim() !== '' ? `No mail matches “${query.trim()}”.` : EMPTY[view]
+  const scope = state.account === 'all' ? null : labelOf(state.account)
+  const emptyText = searching && query.trim() !== '' ? noMatchesText(query.trim(), scope) : EMPTY[view]
 
   if (locked) {
     return (
@@ -673,8 +697,8 @@ export const App = () => {
                   autoFocus
                   className="search"
                   type="search"
-                  placeholder="Search all mail"
-                  aria-label="Search all mail"
+                  placeholder={searchLabel(scope)}
+                  aria-label={searchLabel(scope)}
                   value={query}
                   onChange={(event) => dispatch({ type: 'query', query: event.target.value })}
                 />

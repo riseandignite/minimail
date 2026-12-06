@@ -138,6 +138,16 @@ export const initialState = (): State => ({
   toast: null,
 })
 
+export type EscapeStep = 'back' | 'closeSearch' | 'nothing'
+
+export const escapeStep = (screen: Screen['kind'], searching: boolean): EscapeStep =>
+  screen !== 'list' ? 'back' : searching ? 'closeSearch' : 'nothing'
+
+export const searchLabel = (scope: string | null): string => (scope === null ? 'Search all mail' : `Search ${scope}`)
+
+export const noMatchesText = (query: string, scope: string | null): string =>
+  scope === null ? `No mail matches “${query}”.` : `No mail in ${scope} matches “${query}”.`
+
 export const listKey = (state: Pick<State, 'view' | 'account' | 'query'>): string =>
   `${state.view}|${state.account}|${state.query?.trim() ?? ''}`
 

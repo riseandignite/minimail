@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { disguisedHost, forwardText, segments, type Segment } from '../../shared/links'
 import type { Attachment, Message, OutgoingFile, Thread, ThreadAction, Unsubscribe, Unsubscribed } from '../../shared/types'
 import { api, errorText, type Recipients } from '../api'
@@ -202,12 +202,23 @@ const replyFields = (thread: Thread, draft: Omit<ReplyDraft, 'saved'>): DraftFie
   files: draft.files,
 })
 
-const PeopleField = ({ label, value, onChange }: { readonly label: string; readonly value: string; readonly onChange: (value: string) => void }) => (
+interface PeopleFieldProps {
+  readonly id: string
+  readonly label: string
+  readonly value: string
+  readonly autoFocus?: boolean
+  readonly onChange: (value: string) => void
+  readonly onEnter: () => void
+}
+
+const PeopleField = ({ id, label, value, autoFocus, onChange, onEnter }: PeopleFieldProps) => (
   <label className="field">
     <span className="label">{label}</span>
-    <AddressInput value={value} onChange={onChange} />
+    <AddressInput id={id} value={value} autoFocus={autoFocus} onChange={onChange} onEnter={onEnter} />
   </label>
 )
+
+const focusOn = (id: string) => (): void => document.getElementById(id)?.focus()
 
 const senderLine = (message: Message, accountLabel: string): string =>
   [
@@ -270,6 +281,8 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
     })()
   }, [])
   const [editingPeople, setEditingPeople] = useState(false)
+  const toField = useId()
+  const ccField = useId()
   const [reviewRecipients, setReviewRecipients] = useState(start.review === true)
   const [busy, setBusy] = useState<'drafting' | 'sending' | null>(null)
   const [note, setNote] = useState<string | null>(
@@ -457,8 +470,8 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
             </div>
             {editingPeople && (
               <div className="people">
-                <PeopleField label="To" value={people.to} onChange={(to) => setPeople({ ...people, to })} />
-                <PeopleField label="Cc" value={people.cc} onChange={(cc) => setPeople({ ...people, cc })} />
+                <PeopleField id={toField} label="To" autoFocus value={people.to} onChange={(to) => setPeople({ ...people, to })} onEnter={focusOn(ccField)} />
+                <PeopleField id={ccField} label="Cc" value={people.cc} onChange={(cc) => setPeople({ ...people, cc })} onEnter={focusOn('reply')} />
               </div>
             )}
             {reviewRecipients && (

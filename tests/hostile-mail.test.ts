@@ -595,7 +595,7 @@ test('MIME presentation keeps attachments, related resources and forwarded mail 
     headers: [{ name: 'Content-Disposition', value: 'attachment' }],
   })
   const cases: [Part, string][] = [
-    [{ mimeType: 'multipart/mixed', parts: [attachment, main, html] }, 'Cover note'],
+    [{ mimeType: 'multipart/mixed', parts: [attachment, main, html] }, 'Cover note\n\nRich note'],
     [{ mimeType: 'multipart/mixed', parts: [{ mimeType: 'message/rfc822', parts: [html] }, main] }, 'Cover note'],
     [{ mimeType: 'multipart/alternative', parts: [main, html] }, 'Rich note'],
     [{ mimeType: 'multipart/alternative', parts: [main, part('text/html', '<br>')] }, 'Cover note'],

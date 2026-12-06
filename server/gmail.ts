@@ -15,6 +15,7 @@ import {
   displayText,
   fileName,
   htmlToText,
+  joinedParts,
   mediaType,
   messageIds,
   parseAddress,
@@ -149,67 +150,131 @@ const decodeBody = (part: GmailPart): string => {
   }
 }
 
-interface BodyParts { preferred: GmailPart; plain?: GmailPart }
+interface BodyPart { readonly preferred: GmailPart; readonly plain?: GmailPart }
 
 export const PART_ID = /^\d{1,4}(?:\.\d{1,4}){0,31}$/
 
+const UNNAMED_FILES: ReadonlyMap<string, string> = new Map(Object.entries({
+  'application/pdf': 'attachment.pdf',
+  'application/zip': 'attachment.zip',
+  'application/ics': 'invite.ics',
+  'application/msword': 'attachment.doc',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'attachment.docx',
+  'application/vnd.ms-excel': 'attachment.xls',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'attachment.xlsx',
+  'message/rfc822': 'message.eml',
+  'message/global': 'message.eml',
+  'text/calendar': 'invite.ics',
+  'text/plain': 'attachment.txt',
+  'text/html': 'attachment.html',
+  'text/csv': 'attachment.csv',
+  'image/png': 'image.png',
+  'image/jpeg': 'image.jpg',
+  'image/gif': 'image.gif',
+  'image/webp': 'image.webp',
+  'image/heic': 'image.heic',
+}))
+
+const partType = (part: GmailPart): string => part.mimeType?.toLowerCase() ?? ''
+
+const partName = (part: GmailPart): string => part.filename || (UNNAMED_FILES.get(partType(part)) ?? 'attachment')
+
 const attachmentOf = (part: GmailPart): Attachment => ({
   part: PART_ID.test(part.partId ?? '') ? (part.partId as string) : '',
-  name: fileName(part.filename ?? ''),
+  name: fileName(partName(part)),
   size: Math.max(0, Math.floor(Number(part.body?.size) || 0)),
 })
-interface PartBudget { parts: number; bytes: number }
 
-const isHtml = (part: GmailPart): boolean => part.mimeType?.toLowerCase() === 'text/html'
+const disposedAsAttachment = (part: GmailPart): boolean =>
+  headers(part, 'Content-Disposition').some((value) => !/^inline(?:\s*;|\s*$)/i.test(value.trim()))
 
-const findBody = (root: GmailPart, budget: PartBudget, attachments: Attachment[]): BodyParts | undefined => {
-  const visit = (part: GmailPart, depth: number, allowBody: boolean): BodyParts | undefined => {
-    if (depth > 32 || ++budget.parts > 2048) throw new MailLimit()
-    const type = part.mimeType?.toLowerCase() ?? ''
-    if (part.filename) attachments.push(attachmentOf(part))
-    if (part.filename || headers(part, 'Content-Disposition').some((value) => !/^inline(?:\s*;|\s*$)/i.test(value.trim())) || type.startsWith('message/')) return
-    const children = part.parts ?? []
-    if (!type.startsWith('multipart/')) {
-      if (allowBody && (part.body?.data || part.body?.attachmentId) && (type === 'text/plain' || type === 'text/html')) return { preferred: part }
-      return
-    }
-    const alternative = type === 'multipart/alternative'
-    const related = type === 'multipart/related'
-    const start = related ? /\bstart\s*=\s*"?([^";\s]+)/i.exec(header(part, 'Content-Type'))?.[1] : undefined
-    let selected: BodyParts | undefined
-    for (const [index, child] of children.entries()) {
-      const rootPart = !related || (start ? header(child, 'Content-ID').trim() === start : index === 0)
-      const candidate = visit(child, depth + 1, allowBody && rootPart && (alternative || !selected))
-      if (!candidate) continue
-      if (!selected) selected = candidate
-      else if (alternative) {
-        const plain = [selected.preferred, candidate.preferred, selected.plain, candidate.plain]
-          .find((part) => part?.mimeType?.toLowerCase() === 'text/plain')
-        const preferred = candidate.preferred.mimeType?.toLowerCase() === 'text/html' ? candidate.preferred : selected.preferred
-        selected = { preferred, plain: plain === preferred ? undefined : plain }
-      }
-    }
-    return selected
-  }
-  return visit(root, 0, true)
+const embeddedInPage = (part: GmailPart, underRelated: boolean): boolean =>
+  underRelated && header(part, 'Content-ID').trim() !== '' && !disposedAsAttachment(part)
+
+const isFile = (part: GmailPart, underRelated: boolean): boolean => {
+  if (part.filename) return true
+  const type = partType(part)
+  if (type.startsWith('multipart/') || !(part.body?.data || part.body?.attachmentId)) return false
+  if (disposedAsAttachment(part)) return true
+  return !type.startsWith('text/') && !embeddedInPage(part, underRelated)
 }
 
-const readMessage = (root: GmailPart, isReply: boolean, budget: PartBudget) => {
+interface PartBudget { parts: number; bytes: number }
+
+const isHtml = (part: GmailPart): boolean => partType(part) === 'text/html'
+
+const isPlain = (part: GmailPart | undefined): boolean => part !== undefined && partType(part) === 'text/plain'
+
+const oneOfTwo = (selected: BodyPart, candidate: BodyPart): BodyPart => {
+  const plain = [selected.preferred, candidate.preferred, selected.plain, candidate.plain].find(isPlain)
+  const preferred = isHtml(candidate.preferred) ? candidate.preferred : selected.preferred
+  return plain === preferred || plain === undefined ? { preferred } : { preferred, plain }
+}
+
+const chooseAlternative = (selected: readonly BodyPart[], candidate: readonly BodyPart[]): readonly BodyPart[] => {
+  if (candidate.length === 0) return selected
+  if (selected.length === 0) return candidate
+  const [one] = selected
+  const [other] = candidate
+  if (selected.length === 1 && candidate.length === 1 && one && other) return [oneOfTwo(one, other)]
+  return candidate.some((body) => isHtml(body.preferred)) ? candidate : selected
+}
+
+const findBody = (root: GmailPart, budget: PartBudget, attachments: Attachment[]): readonly BodyPart[] => {
+  const visit = (part: GmailPart, depth: number, allowBody: boolean, underRelated: boolean): readonly BodyPart[] => {
+    if (depth > 32 || ++budget.parts > 2048) throw new MailLimit()
+    const type = partType(part)
+    if (isFile(part, underRelated)) attachments.push(attachmentOf(part))
+    if (part.filename || disposedAsAttachment(part) || type.startsWith('message/')) return []
+    const children = part.parts ?? []
+    if (!type.startsWith('multipart/')) {
+      const readable = (part.body?.data || part.body?.attachmentId) && (type === 'text/plain' || type === 'text/html')
+      return allowBody && readable ? [{ preferred: part }] : []
+    }
+    if (type === 'multipart/alternative') {
+      return children.reduce<readonly BodyPart[]>(
+        (selected, child) => chooseAlternative(selected, visit(child, depth + 1, allowBody, underRelated)),
+        [],
+      )
+    }
+    if (type !== 'multipart/related') return children.flatMap((child) => visit(child, depth + 1, allowBody, underRelated))
+    const start = /\bstart\s*=\s*"?([^";\s]+)/i.exec(header(part, 'Content-Type'))?.[1]
+    return children.reduce<readonly BodyPart[]>((selected, child, index) => {
+      const rootPart = start ? header(child, 'Content-ID').trim() === start : index === 0
+      const found = visit(child, depth + 1, allowBody && rootPart && selected.length === 0, true)
+      return selected.length === 0 ? found : selected
+    }, [])
+  }
+  return visit(root, 0, true, false)
+}
+
+type Reading = 'whole' | 'reply' | 'draft'
+
+const CONTROL_EXCEPT_TAB_AND_NEWLINE = /[\u0000-\u0008\u000b-\u001f\u007f]/g
+
+const draftText = (decoded: string): string => decoded.replace(/\r\n/g, '\n').replace(CONTROL_EXCEPT_TAB_AND_NEWLINE, '')
+
+const textOf = (decoded: string, html: boolean, reading: Reading): string => {
+  if (html) return htmlToText(decoded, reading === 'reply')
+  if (reading === 'draft') return draftText(decoded)
+  return reading === 'reply' ? stripQuoted(decoded) : cleanPlain(decoded)
+}
+
+const readMessage = (root: GmailPart, reading: Reading, budget: PartBudget) => {
   const attachments: Attachment[] = []
   try {
-    const selected = findBody(root, budget, attachments)
-    if (!selected) return { body: '', attachments }
+    const bodies = findBody(root, budget, attachments)
+    if (bodies.length === 0) return { body: '', attachments }
     const render = (part: GmailPart): string => {
       if (!part.body?.data && part.body?.attachmentId) throw new MailLimit()
       const bytes = Math.ceil((part.body?.data?.length ?? 0) * 3 / 4)
       if (bytes > 2_000_000 || bytes > budget.bytes) throw new MailLimit()
       budget.bytes -= bytes
-      const decoded = decodeBody(part)
-      if (isHtml(part)) return htmlToText(decoded, isReply)
-      return isReply ? stripQuoted(decoded) : cleanPlain(decoded)
+      return textOf(decodeBody(part), isHtml(part), reading)
     }
-    const body = render(selected.preferred) || (selected.plain ? render(selected.plain) : '')
-    return { body, attachments, ...(isHtml(selected.preferred) ? { html: true } : {}) }
+    const texts = bodies.map(({ preferred, plain }) => render(preferred) || (plain ? render(plain) : ''))
+    const body = reading === 'draft' ? texts.filter((text) => text !== '').join('\n\n') : joinedParts(texts)
+    return { body, attachments, ...(bodies.some((part) => isHtml(part.preferred)) ? { html: true } : {}) }
   } catch (error) {
     if (!(error instanceof MailLimit)) throw error
     return { body: LIMITED_BODY, partial: true, attachments }
@@ -271,16 +336,17 @@ const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
 
 const filePart = (root: GmailPart, partId: string): GmailPart | undefined => {
   let seen = 0
-  const visit = (part: GmailPart, depth: number): GmailPart | undefined => {
+  const visit = (part: GmailPart, depth: number, underRelated: boolean): GmailPart | undefined => {
     if (depth > 32 || ++seen > 2048) return undefined
-    if (part.partId === partId) return part.filename ? part : undefined
+    if (part.partId === partId) return isFile(part, underRelated) ? part : undefined
+    const related = underRelated || partType(part) === 'multipart/related'
     for (const child of part.parts ?? []) {
-      const found = visit(child, depth + 1)
+      const found = visit(child, depth + 1, related)
       if (found) return found
     }
     return undefined
   }
-  return visit(root, 0)
+  return visit(root, 0, false)
 }
 
 const limitedThread = (id: string): StoredThread => ({
@@ -298,9 +364,9 @@ const listUnsubscribe = (payload: GmailPart): StoredUnsubscribe | null => {
 
 const headerText = (payload: GmailPart, name: string): string => displayText(decodeHeader(headers(payload, name).join(', ')), 20_000)
 
-const storedDraft = (message: GmailMessage, isReply: boolean): StoredDraft => {
+const storedDraft = (message: GmailMessage): StoredDraft => {
   const payload = message.payload ?? {}
-  const read = readMessage(payload, isReply, { parts: 0, bytes: 2_000_000 })
+  const read = readMessage(payload, 'draft', { parts: 0, bytes: 2_000_000 })
   const { body, attachments } = read
   return {
     ...('partial' in read && read.partial ? { partial: true } : {}),
@@ -337,16 +403,23 @@ const toStored = (raw: GmailThread): StoredThread => {
       cc: headers(payload, 'Cc').join(', '),
       mine,
       at: Number(message.internalDate ?? 0),
-      ...readMessage(payload, index > 0, budget),
+      ...readMessage(payload, index > 0 ? 'reply' : 'whole', budget),
       rfcId: header(payload, 'Message-ID'),
       references: header(payload, 'References'),
       labels,
       unsubscribe: mine ? null : listUnsubscribe(payload),
     }
   })
-  const subject = displayText(decodeHeader(header((delivered[0] ?? latestDraft)?.payload, 'Subject'))) || 'No subject'
-  const draft = latestDraft ? storedDraft(latestDraft, delivered.length > 0) : null
+  const subject = displayText(decodeHeader(header((delivered[0] ?? latestDraft)?.payload, 'Subject')))
+  const draft = latestDraft ? storedDraft(latestDraft) : null
   return { id: raw.id, subject, messages, draft }
+}
+
+const shownSubject = (stored: StoredThread): string => stored.subject || 'No subject'
+
+const replySubject = (subject: string): string => {
+  if (subject === '') return 'Re:'
+  return /^re:/i.test(subject) ? subject : `Re: ${subject}`
 }
 
 const deliveredMessages = (stored: StoredThread): StoredMessage[] =>
@@ -453,7 +526,7 @@ const toThread = (account: string, stored: StoredThread): Thread => {
   return {
     id: stored.id,
     account,
-    subject: stored.subject,
+    subject: shownSubject(stored),
     who: other?.from ?? (stored.messages.length === 0 && stored.draft ? draftWho(stored.draft) : parseAddresses(stored.messages[0]?.to ?? '')[0]?.name || 'You'),
     ...(target ? { replyTo, replyMessageId: target.id } : {}),
     ...(replyCc ? { replyCc } : {}),
@@ -617,7 +690,7 @@ const searchCache = (account: string, query: string, limit: number): StoredThrea
         thread.messages.some((message) => !message.labels.includes('SPAM') && !message.labels.includes('TRASH')) &&
         matchesQuery(
           [
-            thread.subject,
+            shownSubject(thread),
             ...thread.messages.flatMap((message) => [
               message.from,
               message.fromEmail,
@@ -685,7 +758,7 @@ export const gmailbox: Mailbox = {
   async original(account, id, messageId) {
     const raw = await gmail<GmailMessage & { threadId?: string }>(account, `/messages/${encodeURIComponent(messageId)}?format=full`)
     if (raw.threadId !== id || !raw.payload) return null
-    const part = findBody(raw.payload, { parts: 0, bytes: 0 }, [])?.preferred
+    const part = findBody(raw.payload, { parts: 0, bytes: 0 }, []).find((body) => isHtml(body.preferred))?.preferred
     const data = part?.body?.data
     if (!part || !isHtml(part) || !data || data.length * 3 / 4 > MAX_ORIGINAL_BYTES) return null
     return withInlineImages(account, messageId, raw.payload, decodeBody(part))
@@ -712,7 +785,7 @@ export const gmailbox: Mailbox = {
     if (data === undefined) return null
     const bytes = Buffer.from(data, 'base64url')
     if (bytes.length > MAX_ATTACHMENT_BYTES) throw new MailLimit()
-    return { name: savedName(part.filename ?? ''), type: mediaType(part.mimeType ?? ''), data: new Uint8Array(bytes) }
+    return { name: savedName(partName(part)), type: mediaType(part.mimeType ?? ''), data: new Uint8Array(bytes) }
   },
 
   async act(account, id, action) {
@@ -750,7 +823,7 @@ export const gmailbox: Mailbox = {
       from: fromHeader(account),
       to: people?.to ?? recipients.join(', '),
       cc: people?.cc ?? '',
-      subject: /^re:/i.test(stored.subject) ? stored.subject : `Re: ${stored.subject}`,
+      subject: replySubject(stored.subject),
       body,
       inReplyTo: messageIds(target.rfcId),
       references: messageIds(`${target.references} ${target.rfcId}`),
@@ -794,7 +867,7 @@ export const gmailbox: Mailbox = {
         to,
         cc,
         bcc,
-        subject: reply ? (/^re:/i.test(reply.subject) ? reply.subject : `Re: ${reply.subject}`) : draft.subject,
+        subject: reply ? replySubject(reply.subject) : draft.subject,
         body: draft.body,
         ...(target ? { inReplyTo: messageIds(target.rfcId), references: messageIds(`${target.references} ${target.rfcId}`) } : {}),
         files: draft.files,
