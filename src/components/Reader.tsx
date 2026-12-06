@@ -54,7 +54,7 @@ const SummaryLines = ({ text }: { readonly text: string }) => (
 
 const toolsFor = (thread: Thread, onAct: Props['onAct'], onSnooze: () => void): Tool[] => {
   if (thread.inSpam) return [{ label: 'Not spam', onSelect: () => onAct('inbox') }]
-  const snooze = { label: thread.snoozedUntil === undefined ? 'Snooze' : `Snoozed until ${formatAhead(thread.snoozedUntil)}`, onSelect: onSnooze }
+  const snooze = { name: 'snooze', label: thread.snoozedUntil === undefined ? 'Snooze' : `Snoozed until ${formatAhead(thread.snoozedUntil)}`, onSelect: onSnooze }
   if (!thread.inInbox) return [{ label: 'Move to inbox', onSelect: () => onAct('inbox') }, snooze]
   return [
     { label: 'Archive', onSelect: () => onAct('archive') },
