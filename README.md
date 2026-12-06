@@ -14,6 +14,8 @@ you actually want.
 - reply to everyone on a thread, forward with attachments, drafts that save
   to gmail as you type, and ten seconds to undo a send.
 - summaries, reply drafts and tags from claude, with no api key.
+- the mac app counts unread conversations in the dock and notifies you of new
+  ones, not of newsletters or receipts. this needs tagging on.
 - claude code, codex and other agents can search, read and send your mail.
 - mail opens as plain text, and senders can't see that you opened it.
 - unsubscribe from a newsletter in one click.

@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import Electrobun, { ApplicationMenu, BrowserWindow, PATHS, Utils, type ApplicationMenuItemConfig } from 'electrobun/main'
+import Electrobun, { ApplicationMenu, BrowserWindow, Dock, PATHS, Utils, type ApplicationMenuItemConfig } from 'electrobun/main'
 import type * as Server from '../server/index'
 import { cleanHref } from '../shared/links'
 import { keepLoginItemCurrent, setStartsAtLogin, startedAtLogin, startsAtLogin } from './loginItem'
@@ -126,6 +126,19 @@ started.onOpenInChanged((place) => {
 })
 
 Electrobun.events.on('reopen', present)
+
+const NOTIFIED_AT_ONCE = 3
+
+started.watchConversations(({ count, arrivals }) => {
+  Dock.setBadge(count > 0 ? String(count) : '')
+  for (const arrival of arrivals.slice(0, NOTIFIED_AT_ONCE)) {
+    Utils.showNotification({ title: arrival.who, subtitle: arrival.subject, body: arrival.text, showWhenFocused: false })
+  }
+  const rest = arrivals.length - NOTIFIED_AT_ONCE
+  if (rest > 0) Utils.showNotification({ title: `${rest} more ${rest === 1 ? 'conversation' : 'conversations'}`, showWhenFocused: false })
+})
+
+Utils.onNotificationClick(() => present())
 
 const menu: ApplicationMenuItemConfig[] = [
   {

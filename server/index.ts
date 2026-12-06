@@ -40,6 +40,7 @@ import { demoAccounts, demoMailbox } from './demo'
 import { gmailbox, PART_ID } from './gmail'
 import { rankContacts } from './contacts'
 import { logo } from './logos'
+import { conversationWatcher, waitsForTag, type Waiting } from './watch'
 import { agentsEnabled, mcp, mcpMoved, setAgentsEnabled } from './mcp'
 import { cancelSignIn, finishSignIn, forget, googleClient, revoke, signInStarted, signInUrl } from './google'
 import { holdsKey, logoPass, logoPassFits, openTicket, originalPass, originalPassFits, redeem } from './lock'
@@ -95,6 +96,41 @@ export const connectBrowser = (open: (url: string) => void): void => {
 let appControls: AppControls | null = null
 export const connectApp = (controls: AppControls): void => {
   appControls = controls
+}
+
+const WATCH_MS = 60_000
+const WATCH_WHILE_TAGGING_MS = 15_000
+const WATCH_AFTER_ACTION_MS = 1500
+let watchSoon = (): void => undefined
+
+export const watchConversations = (report: (waiting: Waiting) => void): void => {
+  const check = conversationWatcher()
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let running = false
+  const later = (delay: number): void => {
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(() => void tick(), delay)
+  }
+  const tick = async (): Promise<void> => {
+    if (running) return
+    running = true
+    let next = WATCH_MS
+    try {
+      const wanted = accounts()
+      const results = await Promise.allSettled(wanted.map((account) => mailbox.list(account.id, 'inbox', '')))
+      const listed = wanted.filter((_account, index) => results[index]?.status === 'fulfilled')
+      const threads = results.flatMap((result) => (result.status === 'fulfilled' ? result.value.threads : []))
+      tagInBackground(threads)
+      report(check(threads, listed.map((account) => account.id)))
+      if (tagMailEnabled() && waitsForTag(threads)) next = WATCH_WHILE_TAGGING_MS
+    } catch {
+    } finally {
+      running = false
+      later(next)
+    }
+  }
+  watchSoon = () => later(WATCH_AFTER_ACTION_MS)
+  void tick()
 }
 
 class Refusal extends Error {
@@ -552,6 +588,7 @@ const listen = (hostname: string, port: number) => Bun.serve({
         const action = ACTIONS.find((candidate) => candidate === fields.action)
         if (!action) throw new Refusal('Unknown action.', 400)
         await mailbox.act(knownAccount(text(fields, 'account')), threadId(fields), action)
+        watchSoon()
         return json({ ok: true })
       }),
     },
