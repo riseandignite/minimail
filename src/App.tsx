@@ -766,7 +766,6 @@ export const App = () => {
           onUnsubscribed={(done) => unsubscribed(openThread, done)}
           onForward={() => void forward(openThread)}
           onSnooze={() => setSnoozing(openThread)}
-          onBack={back}
         />
       )}
 

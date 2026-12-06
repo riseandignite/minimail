@@ -159,14 +159,8 @@ textarea:focus-visible {
   color: var(--faint);
 }
 
-.views button[aria-current='page'],
-.views .back {
+.views button[aria-current='page'] {
   color: var(--ink);
-}
-
-.chevron {
-  margin-right: 6px;
-  color: var(--faint);
 }
 
 .count {
@@ -223,13 +217,12 @@ textarea:focus-visible {
 }
 
 @media (hover: hover) {
-  .views button:not([aria-current='page']):not(.back):hover,
+  .views button:not([aria-current='page']):hover,
   .sub button:not([aria-pressed='true']):hover {
     color: var(--soft);
   }
 
   .tools button:hover,
-  .views .back:hover .chevron,
   .thread-tools button:hover,
   .reply-more > button:hover,
   .msg-head button:hover,
