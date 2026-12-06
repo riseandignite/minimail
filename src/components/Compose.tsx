@@ -9,7 +9,6 @@ import { Header, type HeaderProps } from './Header'
 interface Props {
   readonly draft: Draft
   readonly accounts: readonly Account[]
-  readonly sending: boolean
   readonly header: HeaderProps
   readonly onChange: (draft: Draft) => void
   readonly onSend: () => void
@@ -22,10 +21,10 @@ const nextAccount = (draft: Draft, accounts: readonly Account[]): Draft => {
   return next ? { ...draft, account: next.id } : draft
 }
 
-export const Compose = ({ draft, accounts, sending, header, onChange, onSend, onDiscard }: Props) => {
+export const Compose = ({ draft, accounts, header, onChange, onSend, onDiscard }: Props) => {
   const from = accounts.find((account) => account.id === draft.account)
   const [copies, setCopies] = useState(draft.cc !== '' || draft.bcc !== '')
-  const ready = from !== undefined && draft.to.trim() !== '' && draft.body.trim() !== '' && !sending
+  const ready = from !== undefined && draft.to.trim() !== '' && draft.body.trim() !== ''
   const send = () => {
     if (ready) onSend()
   }
@@ -37,7 +36,7 @@ export const Compose = ({ draft, accounts, sending, header, onChange, onSend, on
         toolsOnTop
         tools={[
           { label: 'Discard', onSelect: onDiscard },
-          { label: sending ? 'Sending…' : 'Send', onSelect: send, strong: ready },
+          { label: 'Send', onSelect: send, strong: ready },
         ]}
       />
       <form
@@ -109,7 +108,7 @@ export const Compose = ({ draft, accounts, sending, header, onChange, onSend, on
           onChange={(body) => onChange({ ...draft, body })}
         />
         {from && from.signature !== '' && <Signature text={from.signature} />}
-        <Files files={draft.files} disabled={sending} onChange={(files) => onChange({ ...draft, files })} />
+        <Files files={draft.files} onChange={(files) => onChange({ ...draft, files })} />
       </form>
     </>
   )

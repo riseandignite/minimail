@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { disguisedHost, forwardText, segments, type Segment } from '../../shared/links'
 import type { Attachment, Message, OutgoingFile, Thread, ThreadAction, Unsubscribe, Unsubscribed } from '../../shared/types'
-import { api, ChangedReply, errorText, type Recipients } from '../api'
-import { useDraftSaver, type DraftFields, type ReplyDraft, type SavedIn } from '../drafts'
+import { api, errorText, type Recipients } from '../api'
+import { defaultPeople, useDraftSaver, type DraftFields, type ReplyDraft, type SavedIn } from '../drafts'
 import { formatFull, formatSize, snippet } from '../format'
 import { Avatar, NOT_VERIFIED, unverified } from './Sender'
 import { Files } from './Files'
@@ -16,7 +16,7 @@ interface Props {
   readonly signature: string
   readonly header: HeaderProps
   readonly onAct: (action: ThreadAction) => void
-  readonly onReply: (body: string, files: readonly OutgoingFile[], people: Recipients, draftId?: string) => Promise<void>
+  readonly onReply: (body: string, files: readonly OutgoingFile[], people: Recipients, saved: Promise<SavedIn | null>) => void
   readonly stored?: ReplyDraft
   readonly onDraft: (draft: ReplyDraft | null) => void
   readonly onUnsubscribed: (done: Unsubscribed) => void
@@ -149,7 +149,6 @@ const originalWanted = (): boolean => {
 const peopleLine = (people: Recipients): string =>
   [people.to.trim() && `to ${people.to.trim()}`, people.cc.trim() && `cc ${people.cc.trim()}`].filter(Boolean).join(', ')
 
-const defaultPeople = (thread: Thread): Recipients => ({ to: thread.replyTo ?? '', cc: thread.replyCc ?? '' })
 
 const fromThread = (thread: Thread): ReplyDraft =>
   thread.draft
@@ -234,9 +233,9 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
     })()
   }, [])
   const [editingPeople, setEditingPeople] = useState(false)
-  const [reviewRecipients, setReviewRecipients] = useState(false)
+  const [reviewRecipients, setReviewRecipients] = useState(start.review === true)
   const [busy, setBusy] = useState<'drafting' | 'sending' | null>(null)
-  const [note, setNote] = useState<string | null>(null)
+  const [note, setNote] = useState<string | null>(start.note ?? null)
   const [summary, setSummary] = useState<Summary>({ status: 'idle' })
   const [unsubscribing, setUnsubscribing] = useState(false)
   const [unsubscribeProblem, setUnsubscribeProblem] = useState<string | null>(null)
@@ -275,28 +274,15 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
     setBusy(null)
   }
 
-  const send = async () => {
+  const send = () => {
     if (reply.trim() === '' || people.to.trim() === '' || busy || reviewRecipients) return
-    setBusy('sending')
     setNote(null)
-    const saved = await saver.stop()
-    try {
-      await onReply(reply.trim(), files, people, saved?.id)
-      savedRef.current = null
-      setReply('')
-      setFiles([])
-      setEditingPeople(false)
-    } catch (error) {
-      saver.restart(saved, null)
-      savedRef.current = saved
-      void saver.flush()
-      if (error instanceof ChangedReply) {
-        setPeople(defaultPeople(error.thread))
-        setReviewRecipients(true)
-      }
-      setNote(`Not sent: ${errorText(error)}`)
-    }
-    setBusy(null)
+    const saved = saver.handOff()
+    savedRef.current = null
+    onReply(reply.trim(), files, people, saved)
+    setReply('')
+    setFiles([])
+    setEditingPeople(false)
   }
 
   const unsubscribe = async (how: Unsubscribe) => {

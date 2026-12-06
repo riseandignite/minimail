@@ -7,8 +7,8 @@ import { Help } from './components/Help'
 import { Reader } from './components/Reader'
 import { Settings } from './components/Settings'
 import { ThreadList } from './components/ThreadList'
-import { isBlank, useDraftSaver, type ReplyDraft } from './drafts'
-import { emptyDraft, forwardDraft, indexOf, initialState, listKey, reduce, savedDraft, withPending, type Fetching, type PendingAction, type Screen } from './store'
+import { defaultPeople, isBlank, useDraftSaver, type ReplyDraft, type SavedIn } from './drafts'
+import { emptyDraft, forwardDraft, type Draft, indexOf, initialState, listKey, reduce, savedDraft, withPending, type Fetching, type PendingAction, type Screen } from './store'
 
 const VIEWS: readonly View[] = ['inbox', 'spam', 'sent', 'drafts']
 
@@ -20,6 +20,8 @@ const EMPTY: Readonly<Record<View, string>> = {
 }
 
 const REFRESH_MS = 30_000
+const UNDO_SEND_MS = 10_000
+const TOAST_MS = 6_000
 const REFRESH_WHILE_TAGGING_MS = 8_000
 const SEARCH_DELAY_MS = 250
 
@@ -31,7 +33,6 @@ const isTyping = (target: EventTarget | null): boolean =>
 export const App = () => {
   const [state, dispatch] = useReducer(reduce, undefined, initialState)
   const [keys, setKeys] = useState(false)
-  const [sending, setSending] = useState(false)
   const listScroll = useRef(0)
   const cache = useRef(new Map<string, Listing>())
   const latest = useRef(state)
@@ -52,6 +53,26 @@ export const App = () => {
   const composeSaver = useDraftSaver(state.draft, { saved: null, content: state.draft }, refreshAfterSave)
   const replies = useRef(new Map<string, ReplyDraft>())
   const replyKey = (thread: Thread): string => `${thread.account}:${thread.id}`
+  const [replyVersion, setReplyVersion] = useState(0)
+  const outbox = useRef<{ readonly timer: ReturnType<typeof setTimeout>; readonly deliver: () => Promise<void>; readonly undo: () => void } | null>(null)
+
+  const queueSend = (deliver: () => Promise<void>, undo: () => void) => {
+    const before = outbox.current
+    if (before) {
+      clearTimeout(before.timer)
+      void before.deliver()
+    }
+    const entry = {
+      timer: setTimeout(() => {
+        if (outbox.current === entry) outbox.current = null
+        void deliver()
+      }, UNDO_SEND_MS),
+      deliver,
+      undo,
+    }
+    outbox.current = entry
+    dispatch({ type: 'toast', toast: { text: 'Sending…', sending: true } })
+  }
 
   const clock = useRef(0)
   const pending = useRef(new Map<string, PendingAction & { readonly done: number | null }>())
@@ -179,7 +200,7 @@ export const App = () => {
 
   useEffect(() => {
     if (!state.toast) return
-    const timer = setTimeout(() => dispatch({ type: 'toast', toast: null }), 6000)
+    const timer = setTimeout(() => dispatch({ type: 'toast', toast: null }), state.toast.sending ? UNDO_SEND_MS : TOAST_MS)
     return () => clearTimeout(timer)
   }, [state.toast])
 
@@ -227,7 +248,16 @@ export const App = () => {
   const undo = async () => {
     const step = state.toast?.undo
     const restore = state.toast?.restore
+    const sending = state.toast?.sending === true
     dispatch({ type: 'toast', toast: null })
+    if (sending) {
+      const entry = outbox.current
+      if (!entry) return
+      clearTimeout(entry.timer)
+      outbox.current = null
+      entry.undo()
+      return
+    }
     if (restore) {
       await composeSaver.flush()
       composeSaver.restart(null, null)
@@ -317,23 +347,33 @@ export const App = () => {
     void fetchFiles(draft.key, fetching)
   }
 
-  const sendDraft = async () => {
-    setSending(true)
+  const restoreCompose = async (mail: Draft, saved: SavedIn | null) => {
+    await composeSaver.flush()
+    composeSaver.restart(saved, null)
+    dispatch({ type: 'draft', draft: { ...mail, key: crypto.randomUUID() } })
+    if (latest.current.screen.kind !== 'compose') go({ kind: 'compose' })
+  }
+
+  const sendDraft = () => {
     const mail = state.draft
-    const saved = await composeSaver.stop()
-    try {
-      await api.send(mail, saved?.account === mail.account ? saved.id : undefined)
-      if (saved && saved.account !== mail.account) void api.deleteDraft(saved.account, saved.id).catch(() => undefined)
-      dispatch({ type: 'draft', draft: emptyDraft(mail.account) })
-      dispatch({ type: 'toast', toast: { text: 'Sent' } })
-      back()
-      void refresh()
-    } catch (error) {
-      composeSaver.restart(saved, null)
-      void composeSaver.flush()
-      dispatch({ type: 'toast', toast: { text: `Not sent: ${errorText(error)}` } })
-    }
-    setSending(false)
+    const handed = composeSaver.handOff()
+    dispatch({ type: 'draft', draft: emptyDraft(mail.account) })
+    back()
+    queueSend(
+      async () => {
+        const saved = await handed
+        try {
+          await api.send(mail, saved?.account === mail.account ? saved.id : undefined)
+          if (saved && saved.account !== mail.account) void api.deleteDraft(saved.account, saved.id).catch(() => undefined)
+          dispatch({ type: 'toast', toast: { text: 'Sent' } })
+        } catch (error) {
+          await restoreCompose(mail, saved)
+          dispatch({ type: 'toast', toast: { text: `Not sent: ${errorText(error)}` } })
+        }
+        void refresh()
+      },
+      () => void handed.then((saved) => restoreCompose(mail, saved)),
+    )
   }
 
   const discardDraft = async () => {
@@ -346,22 +386,39 @@ export const App = () => {
     void refresh()
   }
 
-  const sendReply = async (thread: Thread, body: string, files: readonly OutgoingFile[], people: Recipients, draftId?: string) => {
+  const sendReply = (thread: Thread, body: string, files: readonly OutgoingFile[], people: Recipients, handed: Promise<SavedIn | null>) => {
     const stillOpen = () => {
       const current = latest.current.screen
       return current.kind === 'thread' && current.thread.account === thread.account && current.thread.id === thread.id
     }
-    let updated: Thread
-    try {
-      updated = await api.reply(thread, body, files, people, draftId)
-    } catch (error) {
-      if (error instanceof ChangedReply && stillOpen()) dispatch({ type: 'screen', screen: { kind: 'thread', thread: error.thread } })
-      throw error
+    const restore = (shown: Thread, draft: ReplyDraft) => {
+      replies.current.set(replyKey(thread), draft)
+      setReplyVersion((version) => version + 1)
+      if (stillOpen()) dispatch({ type: 'screen', screen: { kind: 'thread', thread: shown } })
+      else go({ kind: 'thread', thread: shown })
     }
-    replies.current.delete(replyKey(thread))
-    if (stillOpen()) dispatch({ type: 'screen', screen: { kind: 'thread', thread: updated } })
-    dispatch({ type: 'toast', toast: { text: 'Sent' } })
-    void refresh()
+    queueSend(
+      async () => {
+        const saved = await handed
+        try {
+          const updated = await api.reply(thread, body, files, people, saved?.id)
+          if (stillOpen()) dispatch({ type: 'screen', screen: { kind: 'thread', thread: updated } })
+          dispatch({ type: 'toast', toast: { text: 'Sent' } })
+        } catch (error) {
+          const changed = error instanceof ChangedReply ? error.thread : null
+          restore(changed ?? thread, {
+            body,
+            files,
+            people: changed ? defaultPeople(changed) : people,
+            saved,
+            review: changed !== null,
+            note: `Not sent: ${errorText(error)}`,
+          })
+        }
+        void refresh()
+      },
+      () => void handed.then((saved) => restore(thread, { body, files, people, saved })),
+    )
   }
 
   useEffect(() => {
@@ -512,13 +569,13 @@ export const App = () => {
 
       {screen.kind === 'thread' && openThread && (
         <Reader
-          key={`${openThread.account}:${openThread.id}`}
+          key={`${openThread.account}:${openThread.id}:${replyVersion}`}
           thread={openThread}
           accountLabel={labelOf(openThread.account)}
           signature={accounts.find((account) => account.id === openThread.account)?.signature ?? ''}
           header={header}
           onAct={(action) => perform(openThread, action)}
-          onReply={(body, files, people, draftId) => sendReply(openThread, body, files, people, draftId)}
+          onReply={(body, files, people, saved) => sendReply(openThread, body, files, people, saved)}
           stored={replies.current.get(replyKey(openThread))}
           onDraft={(draft) => {
             if (draft) replies.current.set(replyKey(openThread), draft)
@@ -534,10 +591,9 @@ export const App = () => {
         <Compose
           draft={state.draft}
           accounts={accounts}
-          sending={sending}
           header={header}
           onChange={(draft) => dispatch({ type: 'draft', draft })}
-          onSend={() => void sendDraft()}
+          onSend={sendDraft}
           onDiscard={() => void discardDraft()}
         />
       )}
@@ -549,7 +605,7 @@ export const App = () => {
       {state.toast && (
         <p className="toast" role="status">
           {state.toast.text}
-          {(state.toast.undo || state.toast.restore) && (
+          {(state.toast.undo || state.toast.restore || state.toast.sending) && (
             <button type="button" onClick={() => void undo()}>
               Undo
             </button>

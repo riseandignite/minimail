@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import type { OutgoingFile } from '../shared/types'
+import type { OutgoingFile, Thread } from '../shared/types'
 import { api, type Recipients } from './api'
 
 export interface DraftFields {
@@ -23,7 +23,11 @@ export interface ReplyDraft {
   readonly people: Recipients
   readonly files: readonly OutgoingFile[]
   readonly saved: SavedIn | null
+  readonly review?: boolean
+  readonly note?: string
 }
+
+export const defaultPeople = (thread: Thread): Recipients => ({ to: thread.replyTo ?? '', cc: thread.replyCc ?? '' })
 
 export const isBlank = (draft: DraftFields): boolean =>
   draft.body.trim() === '' &&
@@ -44,6 +48,7 @@ export const contentKey = (draft: DraftFields): string =>
 
 export interface DraftSaver {
   readonly flush: () => Promise<SavedIn | null>
+  readonly handOff: () => Promise<SavedIn | null>
   readonly stop: () => Promise<SavedIn | null>
   readonly restart: (saved: SavedIn | null, content: DraftFields | null) => void
 }
@@ -72,13 +77,14 @@ export const useDraftSaver = (
     return true
   }
 
-  const run = (): Promise<void> => {
+  const run = (snapshot?: DraftFields | null): Promise<void> => {
     cancelTimer()
     const turn = generation.current
     chain.current = chain.current
       .then(async () => {
-        const draft = latest.current
-        if (turn !== generation.current || !draft) return
+        const final = snapshot !== undefined
+        const draft = final ? snapshot : latest.current
+        if ((!final && turn !== generation.current) || !draft) return
         const key = contentKey(draft)
         if (key === savedKey.current) return
         const before = saved.current
@@ -116,6 +122,15 @@ export const useDraftSaver = (
     flush: async () => {
       await run()
       return saved.current
+    },
+    handOff: async () => {
+      const final = run(latest.current)
+      generation.current++
+      await final
+      const was = saved.current
+      saved.current = null
+      savedKey.current = null
+      return was
     },
     stop: async () => {
       generation.current++

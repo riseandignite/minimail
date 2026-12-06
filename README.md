@@ -11,8 +11,8 @@ you actually want.
 ## what it does
 
 - one keyboard-driven inbox for all your gmail accounts.
-- reply to everyone on a thread, forward with attachments, and drafts that
-  save to gmail as you type.
+- reply to everyone on a thread, forward with attachments, drafts that save
+  to gmail as you type, and ten seconds to undo a send.
 - summaries, reply drafts and tags from claude, with no api key.
 - claude code, codex and other agents can search, read and send your mail.
 - mail opens as plain text, and senders can't see that you opened it.
