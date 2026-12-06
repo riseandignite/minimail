@@ -319,7 +319,7 @@ const originalPage = (content: string, images: boolean, status = 200): Response 
       `<script>${ORIGINAL_HEIGHT_SCRIPT}</script>` +
       '<style>html{background:#fff;color:#000;font:14px/1.5 system-ui,sans-serif}' +
       'html,body{height:auto!important;min-height:0!important}' +
-      'body{display:flow-root;margin:0;overflow-wrap:anywhere}img{max-width:100%;height:auto}</style></head><body>' +
+      'body{display:flow-root;margin:0;overflow-wrap:break-word}img{max-width:100%;height:auto}</style></head><body>' +
       content +
       '</body></html>',
     {
