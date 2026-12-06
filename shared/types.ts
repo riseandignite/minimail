@@ -53,6 +53,7 @@ export interface Thread {
   readonly subject: string
   readonly who: string
   readonly replyTo?: string
+  readonly replyCc?: string
   readonly replyMessageId?: string
   readonly unread: boolean
   readonly inInbox: boolean

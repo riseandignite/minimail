@@ -16,6 +16,11 @@ export interface FileToSend {
   readonly data: Uint8Array
 }
 
+export interface Recipients {
+  readonly to: string
+  readonly cc: string
+}
+
 export interface AttachmentFile {
   readonly name: string
   readonly data: Uint8Array
@@ -46,7 +51,7 @@ export interface Mailbox {
   act(account: string, id: string, action: ThreadAction): Promise<void>
   fileJunk(account: string, id: string, messageId: string, allowed: () => boolean): Promise<void>
   send(account: string, mail: NewMail): Promise<void>
-  reply(account: string, id: string, body: string, expected: ReplyTarget, files?: readonly FileToSend[]): Promise<Thread>
+  reply(account: string, id: string, body: string, expected: ReplyTarget, files?: readonly FileToSend[], people?: Recipients): Promise<Thread>
   unsubscribe(account: string, id: string, expected: Unsubscribe): Promise<Unsubscribe>
   ownerName(account: string): string | null
 }

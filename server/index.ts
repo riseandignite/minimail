@@ -39,7 +39,7 @@ import { logo } from './logos'
 import { agentsEnabled, mcp, mcpMoved, setAgentsEnabled } from './mcp'
 import { cancelSignIn, finishSignIn, forget, googleClient, revoke, signInStarted, signInUrl } from './google'
 import { holdsKey, logoPass, logoPassFits, openTicket, originalPass, originalPassFits, redeem } from './lock'
-import { ReplyChanged, type FileToSend, type Mailbox } from './mailbox'
+import { ReplyChanged, type FileToSend, type Mailbox, type Recipients } from './mailbox'
 import { CLIENT_SECRET, moveOldSecrets, retireOldKeys, secrets } from './secrets'
 import { cleanPlain, mediaType, quoted, recipients, savedName, withoutMeta } from './text'
 
@@ -239,6 +239,22 @@ const originalPage = (content: string, images: boolean, status = 200): Response 
 const downloadAs = (name: string): string => {
   const ascii = name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_')
   return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)}`
+}
+
+const addressField = (fields: Record<string, unknown>, name: string, label: string): string => {
+  const value = fields[name] === undefined ? '' : text(fields, name)
+  try {
+    return recipients(value, label)
+  } catch (error) {
+    throw new Refusal(error instanceof Error ? error.message : String(error), 400)
+  }
+}
+
+const replyPeople = (fields: Record<string, unknown>): Recipients | undefined => {
+  if (fields.to === undefined) return undefined
+  const to = addressField(fields, 'to', 'To')
+  if (to === '') throw new Refusal('Add someone to send this to.', 400)
+  return { to, cc: addressField(fields, 'cc', 'Cc') }
 }
 
 const knownAccount = (id: string): string => {
@@ -497,20 +513,12 @@ const listen = (hostname: string, port: number) => Bun.serve({
       POST: api(async (request) => {
         const fields = await body(request)
         const account = knownAccount(text(fields, 'account'))
-        const optional = (name: string): string => (fields[name] === undefined ? '' : text(fields, name))
-        const field = (name: string, label: string): string => {
-          try {
-            return recipients(optional(name), label)
-          } catch (error) {
-            throw new Refusal(error instanceof Error ? error.message : String(error), 400)
-          }
-        }
-        const to = field('to', 'To')
+        const to = addressField(fields, 'to', 'To')
         if (to === '') throw new Refusal('Add someone to send this to.', 400)
         await mailbox.send(account, {
           to,
-          cc: field('cc', 'Cc'),
-          bcc: field('bcc', 'Bcc'),
+          cc: addressField(fields, 'cc', 'Cc'),
+          bcc: addressField(fields, 'bcc', 'Bcc'),
           subject: text(fields, 'subject'),
           body: signed(account, text(fields, 'body')),
           files: outgoingFiles(fields),
@@ -529,6 +537,7 @@ const listen = (hostname: string, port: number) => Bun.serve({
           signed(account, text(fields, 'body')),
           { messageId: text(fields, 'messageId'), recipients: text(fields, 'recipients') },
           outgoingFiles(fields),
+          replyPeople(fields),
         )
         return json(forPage(thread))
       }),

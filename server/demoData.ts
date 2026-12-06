@@ -39,6 +39,7 @@ export interface Thread {
   readonly place: Place
   readonly unread: boolean
   readonly to?: string
+  readonly cc?: string
   readonly reason?: string
   readonly summary?: string
   readonly unsubscribe?: Unsubscribe
@@ -66,7 +67,7 @@ const thread = (
   unread: boolean,
   subject: string,
   messages: readonly Draft[],
-  extra: { reason?: string; summary?: string; to?: string; unsubscribe?: Unsubscribe } = {},
+  extra: { reason?: string; summary?: string; to?: string; cc?: string; unsubscribe?: Unsubscribe } = {},
 ): Thread => ({
   id,
   account,
@@ -252,7 +253,7 @@ export const THREADS: readonly Thread[] = [
       hours: 98,
       body: 'John, meet Jonas. He ran payments at a marketplace about your size and has opinions about the migration you are planning.\n\nJonas, John is the person I mentioned. I will let you two take it from here.',
     },
-  ]),
+  ], { cc: 'jonas.weber@example.com' }),
   thread('t12', 'personal', 'inbox', false, 'Your November statement is ready', [
     {
       from: 'Corner Bank',

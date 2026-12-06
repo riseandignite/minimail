@@ -75,6 +75,7 @@ const fromDemo = (thread: DemoThread): Thread => {
     who: other?.from ?? thread.to ?? 'You',
     replyMessageId: (other ?? messages.at(-1))?.id,
     replyTo: other?.address ?? addressOf(thread.to ?? 'someone'),
+    ...(thread.cc ? { replyCc: thread.cc } : {}),
     unread: thread.unread,
     inInbox: !IN_SPAM.has(thread.id) && (thread.place === 'inbox' || thread.place === 'screened'),
     inSpam: IN_SPAM.has(thread.id),

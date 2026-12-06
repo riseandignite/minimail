@@ -2,6 +2,11 @@ import { displayedReplyTarget } from '../shared/types'
 import type { Draft } from './store'
 import type { AccountRemoval, AppState, Attachment, OpenIn, OutgoingFile, Thread, ThreadAction, ThreadList, Unsubscribe, Unsubscribed, View } from '../shared/types'
 
+export interface Recipients {
+  readonly to: string
+  readonly cc: string
+}
+
 export class ChangedReply extends Error {
   constructor(message: string, readonly thread: Thread) { super(message) }
 }
@@ -100,8 +105,16 @@ export const api = {
       body: mail.body,
       files: mail.files,
     }),
-  reply: (thread: Thread, body: string, files: readonly OutgoingFile[]) =>
-    send<Thread>('/api/reply', { account: thread.account, id: thread.id, body, files, ...displayedReplyTarget(thread) }),
+  reply: (thread: Thread, body: string, files: readonly OutgoingFile[], people: Recipients) =>
+    send<Thread>('/api/reply', {
+      account: thread.account,
+      id: thread.id,
+      body,
+      files,
+      to: people.to.trim(),
+      cc: people.cc.trim(),
+      ...displayedReplyTarget(thread),
+    }),
   unsubscribe: (thread: Thread, how: Unsubscribe) =>
     send<Unsubscribed>('/api/unsubscribe', { account: thread.account, id: thread.id, via: how.via, to: how.to }),
   summary: (account: string, id: string) => send<{ text: string }>('/api/ai/summary', { account, id }),

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { disguisedHost, segments, type Segment } from '../../shared/links'
 import type { Attachment, Message, OutgoingFile, Thread, ThreadAction, Unsubscribe, Unsubscribed } from '../../shared/types'
-import { api, ChangedReply, errorText } from '../api'
+import { api, ChangedReply, errorText, type Recipients } from '../api'
 import { formatFull, formatSize, snippet } from '../format'
 import { Avatar, NOT_VERIFIED, unverified } from './Sender'
 import { Files } from './Files'
@@ -15,7 +15,7 @@ interface Props {
   readonly signature: string
   readonly header: HeaderProps
   readonly onAct: (action: ThreadAction) => void
-  readonly onReply: (body: string, files: readonly OutgoingFile[]) => Promise<void>
+  readonly onReply: (body: string, files: readonly OutgoingFile[], people: Recipients) => Promise<void>
   readonly onUnsubscribed: (done: Unsubscribed) => void
 }
 
@@ -142,6 +142,26 @@ const originalWanted = (): boolean => {
   }
 }
 
+const peopleLine = (people: Recipients): string =>
+  [people.to.trim() && `to ${people.to.trim()}`, people.cc.trim() && `cc ${people.cc.trim()}`].filter(Boolean).join(', ')
+
+const defaultPeople = (thread: Thread): Recipients => ({ to: thread.replyTo ?? '', cc: thread.replyCc ?? '' })
+
+const PeopleField = ({ label, value, onChange }: { readonly label: string; readonly value: string; readonly onChange: (value: string) => void }) => (
+  <label className="field">
+    <span className="label">{label}</span>
+    <input
+      type="text"
+      inputMode="email"
+      autoCapitalize="off"
+      spellCheck={false}
+      autoComplete="off"
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  </label>
+)
+
 const senderLine = (message: Message, accountLabel: string): string =>
   [
     message.address && message.address !== message.from ? message.address : '',
@@ -156,6 +176,8 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(last ? [last.id] : []))
   const [reply, setReply] = useState('')
   const [files, setFiles] = useState<readonly OutgoingFile[]>([])
+  const [people, setPeople] = useState<Recipients>(() => defaultPeople(thread))
+  const [editingPeople, setEditingPeople] = useState(false)
   const [reviewRecipients, setReviewRecipients] = useState(false)
   const [busy, setBusy] = useState<'drafting' | 'sending' | null>(null)
   const [note, setNote] = useState<string | null>(null)
@@ -198,15 +220,19 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
   }
 
   const send = async () => {
-    if (reply.trim() === '' || busy || reviewRecipients) return
+    if (reply.trim() === '' || people.to.trim() === '' || busy || reviewRecipients) return
     setBusy('sending')
     setNote(null)
     try {
-      await onReply(reply.trim(), files)
+      await onReply(reply.trim(), files, people)
       setReply('')
       setFiles([])
+      setEditingPeople(false)
     } catch (error) {
-      if (error instanceof ChangedReply) setReviewRecipients(true)
+      if (error instanceof ChangedReply) {
+        setPeople(defaultPeople(error.thread))
+        setReviewRecipients(true)
+      }
       setNote(`Not sent: ${errorText(error)}`)
     }
     setBusy(null)
@@ -318,12 +344,23 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
               <span className="name">You</span>
               <span className="to">
                 from {accountLabel}
-                {thread.replyTo ? ` to ${thread.replyTo}` : ''}
+                {!editingPeople && peopleLine(people) !== '' ? ` ${peopleLine(people)}` : ''}
               </span>
+              {!editingPeople && (
+                <button type="button" onClick={() => setEditingPeople(true)}>
+                  Change
+                </button>
+              )}
             </div>
+            {editingPeople && (
+              <div className="people">
+                <PeopleField label="To" value={people.to} onChange={(to) => setPeople({ ...people, to })} />
+                <PeopleField label="Cc" value={people.cc} onChange={(cc) => setPeople({ ...people, cc })} />
+              </div>
+            )}
             {reviewRecipients && (
               <button type="button" onClick={() => { setReviewRecipients(false); setNote(null) }}>
-                Confirm recipients: {thread.replyTo}
+                Confirm recipients: {peopleLine(people)}
               </button>
             )}
             <Grow
@@ -347,7 +384,7 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
             {signature !== '' && <Signature text={signature} />}
             <Files files={files} disabled={busy !== null} onChange={setFiles} />
             <div className="reply-actions">
-              <button type="submit" className="strong" disabled={reply.trim() === '' || busy !== null || reviewRecipients}>
+              <button type="submit" className="strong" disabled={reply.trim() === '' || people.to.trim() === '' || busy !== null || reviewRecipients}>
                 {busy === 'sending' ? 'Sending…' : 'Send'}
               </button>
               <button type="button" onClick={() => void runDraft()} disabled={busy !== null}>

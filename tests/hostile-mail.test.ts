@@ -187,6 +187,20 @@ THREADS.push(
   ),
 )
 
+THREADS.push(
+  thread(
+    'group',
+    {
+      From: 'Maya <maya@x.example>',
+      To: 'me@x.example, Jo <jo@x.example>',
+      Cc: 'sam@x.example, ME@x.example, MAYA@x.example, "Odd" <@>',
+      Subject: 'Plan',
+      'Message-ID': '<g1@x.example>',
+    },
+    part('text/plain', 'Thoughts?'),
+  ),
+)
+
 const modified: string[] = []
 const sent: { raw: string }[] = []
 const uploaded: { path: string; metadata: object; message: string }[] = []
@@ -402,6 +416,24 @@ test('an ordinary reply still works', async () => {
   const headers = headersOf(sent.at(-1))
   expect(headers).toContain('\r\nTo: maya@x.example\r\n')
   expect(headers).toContain('\r\nSubject: Re: Lunch\r\n')
+})
+
+test('a reply to a group goes to everyone else on it, and to exactly the people chosen', async () => {
+  const group = find('group')
+  expect(group.replyTo).toBe('maya@x.example')
+  expect(group.replyCc).toBe('jo@x.example, sam@x.example')
+  expect(find('honest').replyCc).toBeUndefined()
+  await gmailbox.reply(ME, 'group', 'Sounds good', displayedReplyTarget(group), [], { to: 'maya@x.example', cc: 'jo@x.example' })
+  const headers = headersOf(sent.at(-1))
+  expect(headers).toContain('\r\nTo: maya@x.example\r\nCc: jo@x.example\r\n')
+  expect(headers).not.toContain('sam@x.example')
+  await gmailbox.reply(ME, 'group', 'Only you', displayedReplyTarget(group))
+  expect(headersOf(sent.at(-1)).toLowerCase()).not.toContain('\r\ncc:')
+})
+
+test('a reply whose address cannot be read can go to an address typed in its place', async () => {
+  await gmailbox.reply(ME, 'odd-from', 'hi', displayedReplyTarget(find('odd-from')), [], { to: 'right@bank.example', cc: '' })
+  expect(headersOf(sent.at(-1))).toContain('\r\nTo: right@bank.example\r\n')
 })
 
 test('a changed source message or recipient list requires renewed review', async () => {

@@ -51,6 +51,7 @@ interface StoredMessage extends Message {
   readonly fromEmail: string
   readonly replyTo: string
   readonly to: string
+  readonly cc?: string
   readonly rfcId: string
   readonly references: string
   readonly labels: readonly string[]
@@ -309,6 +310,7 @@ const toStored = (raw: GmailThread): StoredThread => {
       ...(!mine ? { authentication: receivedAuthentication(payload, fromEmail) } : {}),
       replyTo: headers(payload, 'Reply-To').join(', ') || fromEmail,
       to: header(payload, 'To'),
+      cc: headers(payload, 'Cc').join(', '),
       mine,
       at: Number(message.internalDate ?? 0),
       ...readMessage(payload, index > 0, budget),
@@ -329,6 +331,17 @@ const replyTarget = (stored: StoredThread): StoredMessage | undefined => {
 
 const replyRecipients = (target: StoredMessage): string[] =>
   parseAddresses(target.mine ? target.to : target.replyTo).map((address) => address.email)
+
+const replyCopies = (target: StoredMessage, own: string, to: readonly string[]): string[] => {
+  const skip = new Set([own, ...to].map((email) => email.toLowerCase()))
+  const people = parseAddresses(target.mine ? target.cc ?? '' : `${target.to}, ${target.cc ?? ''}`)
+  return people.flatMap(({ email }) => {
+    const key = email.toLowerCase()
+    if (email === '' || skip.has(key)) return []
+    skip.add(key)
+    return [email]
+  })
+}
 
 interface UnsubscribeTarget {
   readonly target: StoredUnsubscribe
@@ -359,6 +372,7 @@ const toThread = (account: string, stored: StoredThread): Thread => {
         .map((email) => email || '(unreadable address)')
         .join(', ') || '(unreadable address)'
     : ''
+  const replyCc = target ? replyCopies(target, fromHeader(account), replyRecipients(target)).join(', ') : ''
   const tag = aiRow(account, stored.id)?.tag ?? undefined
   const unsubscribe = unsubscribeTarget(stored)
   return {
@@ -367,6 +381,7 @@ const toThread = (account: string, stored: StoredThread): Thread => {
     subject: stored.subject,
     who: other?.from ?? (parseAddresses(stored.messages[0]?.to ?? '')[0]?.name || 'You'),
     ...(target ? { replyTo, replyMessageId: target.id } : {}),
+    ...(replyCc ? { replyCc } : {}),
     unread: has('UNREAD'),
     inInbox: has('INBOX'),
     inSpam: has('SPAM') && !has('INBOX'),
@@ -400,7 +415,7 @@ const cached = (account: string, id: string): { historyId: string; thread: Store
 }
 
 const savedBeforeListHeaders = (thread: StoredThread): boolean =>
-  thread.messages.some((message) => !message.mine && message.unsubscribe === undefined)
+  thread.messages.some((message) => message.cc === undefined || (!message.mine && message.unsubscribe === undefined))
 
 const rereading = new Set<string>()
 const rereadQueues = new Map<string, Promise<void>>()
@@ -629,18 +644,19 @@ export const gmailbox: Mailbox = {
     await deliver(account, { from: fromHeader(account), ...mail })
   },
 
-  async reply(account, id, body, expected, files = []) {
+  async reply(account, id, body, expected, files = [], people) {
     const stored = await load(account, id)
     const target = replyTarget(stored)
     if (!target) throw new Error('This thread has no message to reply to.')
     checkReplyTarget(toThread(account, stored), expected)
     const recipients = replyRecipients(target)
-    if (recipients.length === 0 || recipients.includes('')) {
+    if (!people && (recipients.length === 0 || recipients.includes(''))) {
       throw new Error('The reply address of this message cannot be read safely. Write a new message instead.')
     }
     await deliver(account, {
       from: fromHeader(account),
-      to: recipients.join(', '),
+      to: people?.to ?? recipients.join(', '),
+      cc: people?.cc ?? '',
       subject: /^re:/i.test(stored.subject) ? stored.subject : `Re: ${stored.subject}`,
       body,
       inReplyTo: messageIds(target.rfcId),

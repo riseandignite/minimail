@@ -537,6 +537,18 @@ img.avatar {
   margin-top: 8px;
 }
 
+.reply .people {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.reply .people input {
+  flex: 1;
+  min-width: 0;
+}
+
 .reply:not(:focus-within):not(.started) .name {
   font-weight: 400;
   color: var(--faint);

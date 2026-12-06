@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import type { AppState, OutgoingFile, Thread, ThreadAction, ThreadList as Listing, Unsubscribed, View } from '../shared/types'
-import { api, ChangedReply, errorText, Locked } from './api'
+import { api, ChangedReply, errorText, Locked, type Recipients } from './api'
 import { Compose } from './components/Compose'
 import { Header, type HeaderProps } from './components/Header'
 import { Help } from './components/Help'
@@ -274,14 +274,14 @@ export const App = () => {
     setSending(false)
   }
 
-  const sendReply = async (thread: Thread, body: string, files: readonly OutgoingFile[]) => {
+  const sendReply = async (thread: Thread, body: string, files: readonly OutgoingFile[], people: Recipients) => {
     const stillOpen = () => {
       const current = latest.current.screen
       return current.kind === 'thread' && current.thread.account === thread.account && current.thread.id === thread.id
     }
     let updated: Thread
     try {
-      updated = await api.reply(thread, body, files)
+      updated = await api.reply(thread, body, files, people)
     } catch (error) {
       if (error instanceof ChangedReply && stillOpen()) dispatch({ type: 'screen', screen: { kind: 'thread', thread: error.thread } })
       throw error
@@ -442,7 +442,7 @@ export const App = () => {
           signature={accounts.find((account) => account.id === openThread.account)?.signature ?? ''}
           header={header}
           onAct={(action) => perform(openThread, action)}
-          onReply={(body, files) => sendReply(openThread, body, files)}
+          onReply={(body, files, people) => sendReply(openThread, body, files, people)}
           onUnsubscribed={(done) => unsubscribed(openThread, done)}
         />
       )}
