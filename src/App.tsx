@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
-import type { AppState, OutgoingFile, Thread, ThreadAction, ThreadList as Listing, Unsubscribed, View } from '../shared/types'
+import { MOST_LISTED, PAGE_SIZE, type AppState, type OutgoingFile, type Thread, type ThreadAction, type ThreadList as Listing, type Unsubscribed, type View } from '../shared/types'
 import { api, ChangedReply, errorText, Locked, type Recipients } from './api'
 import { Compose } from './components/Compose'
 import { Header, type HeaderProps } from './components/Header'
@@ -36,6 +36,8 @@ export const App = () => {
   const [keys, setKeys] = useState(false)
   const listScroll = useRef(0)
   const cache = useRef(new Map<string, Listing>())
+  const limits = useRef(new Map<string, number>())
+  const [growing, setGrowing] = useState<string | null>(null)
   const latest = useRef(state)
   latest.current = state
 
@@ -97,7 +99,7 @@ export const App = () => {
     const askedAt = ++clock.current
     let result: Listing
     try {
-      const answer = await api.threads(asked.view, asked.account, asked.query?.trim() ?? '')
+      const answer = await api.threads(asked.view, asked.account, asked.query?.trim() ?? '', limits.current.get(askedKey) ?? PAGE_SIZE)
       if (askedAt < shownAt.current) return
       const unseen = [...pending.current.values()].filter((step) => step.done === null || step.done > askedAt)
       result = withPending(answer, asked, unseen)
@@ -114,6 +116,18 @@ export const App = () => {
     }
     if (asked.query === null) void prefetch(asked.account)
   }, [])
+
+  const limit = limits.current.get(key) ?? PAGE_SIZE
+  const canGrow = list?.more === true && limit < MOST_LISTED && growing !== key
+
+  const loadMore = async () => {
+    const at = listKey(latest.current)
+    if (growing === at) return
+    limits.current.set(at, Math.min((limits.current.get(at) ?? PAGE_SIZE) + PAGE_SIZE, MOST_LISTED))
+    setGrowing(at)
+    await refresh()
+    setGrowing((still) => (still === at ? null : still))
+  }
 
   const refreshRef = useRef(refresh)
   refreshRef.current = refresh
@@ -437,6 +451,7 @@ export const App = () => {
       const target = openThread ?? (screen.kind === 'list' ? threads[cursor] : undefined)
       const move = (offset: number) => {
         if (screen.kind === 'list') dispatch({ type: 'cursor', delta: offset, max: threads.length - 1 })
+        if (screen.kind === 'list' && offset > 0 && cursor === threads.length - 1 && canGrow) void loadMore()
         const next = openThread && neighbor(openThread, offset)
         if (next) openFromReader(next)
       }
@@ -563,6 +578,7 @@ export const App = () => {
                   onOpen={open}
                   drafts={view === 'drafts' && !searching}
                   onToggleRead={(thread) => void act(thread, thread.unread ? 'read' : 'unread')}
+                  more={list.more === true && limit < MOST_LISTED ? { loading: growing === key, onMore: () => void loadMore() } : null}
                 />
               )}
             </>

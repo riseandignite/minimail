@@ -1,4 +1,4 @@
-import type { Account, Attachment, DraftContent, Thread, ThreadAction, View } from '../shared/types'
+import { PAGE_SIZE, type Account, type Attachment, type DraftContent, type Thread, type ThreadAction, type View } from '../shared/types'
 import { DEMO, aiRow, saveTag } from './db'
 import { ACCOUNTS, THREADS, type Thread as DemoThread } from './demoData'
 import { checkReplyTarget, checkUnsubscribe } from './mailbox'
@@ -146,14 +146,15 @@ const CHANGES: Readonly<Record<ThreadAction, Partial<Thread>>> = {
 }
 
 export const demoMailbox: Mailbox = {
-  async list(account, view, query) {
+  async list(account, view, query, limit = PAGE_SIZE) {
     const own = threads.filter((thread) => thread.account === account)
+    const shown = own
+      .filter((thread) => (query === '' ? inView(thread, view) : matches(thread, query)))
+      .toSorted((a, b) => lastAt(b) - lastAt(a))
     return {
-      threads: own
-        .filter((thread) => (query === '' ? inView(thread, view) : matches(thread, query)))
-        .toSorted((a, b) => lastAt(b) - lastAt(a))
-        .map(withTag),
+      threads: shown.slice(0, limit).map(withTag),
       unread: own.filter((thread) => thread.inInbox && thread.unread).length,
+      ...(shown.length > limit ? { more: true } : {}),
     }
   },
 

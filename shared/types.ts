@@ -36,6 +36,8 @@ export interface OutgoingFile {
 }
 
 export const MAX_SEND_BYTES = 25_000_000
+export const PAGE_SIZE = 40
+export const MOST_LISTED = 500
 
 export interface Attachment {
   readonly part: string
@@ -100,6 +102,7 @@ export const displayedReplyTarget = (thread: Thread): ReplyTarget => ({
 export interface ThreadList {
   readonly threads: readonly Thread[]
   readonly unread: number
+  readonly more?: boolean
   readonly problem?: string
 }
 

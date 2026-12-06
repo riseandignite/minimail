@@ -246,7 +246,11 @@ mock.module('../server/google', () => ({
   },
   gmail: async (_account: string, path: string, init: { body?: string } = {}) => {
     if (path.startsWith('/threads?') && path.includes('q=')) return { threads: [] }
-    if (path.startsWith('/threads?')) return { threads: THREADS.map(({ id, historyId }) => ({ id, historyId })) }
+    if (path.startsWith('/threads?')) {
+      const most = Number(new URLSearchParams(path.slice('/threads?'.length)).get('maxResults'))
+      const page = THREADS.slice(0, most).map(({ id, historyId }) => ({ id, historyId }))
+      return THREADS.length > most ? { threads: page, nextPageToken: 'next' } : { threads: page }
+    }
     if (path.startsWith('/labels/')) return { threadsUnread: 0 }
     if (path.startsWith('/drafts?')) return { drafts: [{ id: 'd1', message: { id: 'drafted-draft' } }, { id: 'd2', message: { id: 'lonely-1' } }] }
     if (path.startsWith('/drafts/')) {
@@ -304,6 +308,13 @@ test('one unreadable thread does not hide the others', () => {
   expect(first('too-deep').partial).toBe(true)
   expect(list.threads).toHaveLength(THREADS.length)
   expect(list.problem).toBeUndefined()
+})
+
+test('a list asks Gmail for as many threads as were wanted and says when there are more', async () => {
+  expect(list.more).toBeUndefined()
+  const short = await gmailbox.list(ME, 'inbox', '', 3)
+  expect(short.threads).toHaveLength(3)
+  expect(short.more).toBe(true)
 })
 
 test('two lists asking for the same thread at once fetch it from Gmail only once', async () => {
@@ -751,7 +762,7 @@ test('the list shows the name alone; an open thread shows the address and the wa
   const sender = first('spoof')
   const noop = () => {}
   const row = renderToStaticMarkup(createElement(ThreadList, {
-    threads: [thread, find('page')], cursor: 0, accountLabels: null, onOpen: noop, drafts: false, onToggleRead: noop,
+    threads: [thread, find('page')], cursor: 0, accountLabels: null, onOpen: noop, drafts: false, onToggleRead: noop, more: null,
   }))
   expect(row.match(/<span class="who">(.*?)<\/span>/)?.[1]).toBe('Alice &lt;alice@bank.example&gt;')
   expect(row.match(/<img/g)).toHaveLength(1)

@@ -4,6 +4,8 @@ import app from '../index.html'
 import { modelText } from '../shared/links'
 import {
   MAX_SEND_BYTES,
+  MOST_LISTED,
+  PAGE_SIZE,
   TAGS,
   type Account,
   type AppState,
@@ -196,6 +198,11 @@ const draftId = (fields: Record<string, unknown>): string | undefined => {
   const id = text(fields, 'draftId')
   if (!DRAFT_ID.test(id)) throw new Refusal('Unknown draft.', 400)
   return id
+}
+
+const listLimit = (raw: string | null): number => {
+  const asked = Number(raw)
+  return Number.isInteger(asked) ? Math.min(Math.max(asked, PAGE_SIZE), MOST_LISTED) : PAGE_SIZE
 }
 
 const CONTACTS_FOR_MS = 5 * 60_000
@@ -453,8 +460,9 @@ const listen = (hostname: string, port: number) => Bun.serve({
         const view = VIEWS.find((candidate) => candidate === url.searchParams.get('view')) ?? 'inbox'
         const filter = url.searchParams.get('account') ?? 'all'
         const query = (url.searchParams.get('q') ?? '').trim()
+        const limit = listLimit(url.searchParams.get('limit'))
         const wanted = accounts().filter((account) => filter === 'all' || account.id === filter)
-        const results = await Promise.allSettled(wanted.map((account) => mailbox.list(account.id, view, query)))
+        const results = await Promise.allSettled(wanted.map((account) => mailbox.list(account.id, view, query, limit)))
 
         const loaded = results.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []))
         const failed = results.flatMap((result, index) =>
@@ -469,6 +477,7 @@ const listen = (hostname: string, port: number) => Bun.serve({
         const list: ThreadList = {
           threads: threads.map(forPage),
           unread: loaded.reduce((sum, each) => sum + each.unread, 0),
+          ...(loaded.some((each) => each.more) ? { more: true } : {}),
           ...(failed.length > 0 ? { problem: failed.join(' ') } : {}),
         }
         return json(list)

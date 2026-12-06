@@ -57,7 +57,7 @@ export const checkUnsubscribe = (shown: Unsubscribe, expected: Unsubscribe): voi
 }
 
 export interface Mailbox {
-  list(account: string, view: View, query: string): Promise<ThreadList>
+  list(account: string, view: View, query: string, limit?: number): Promise<ThreadList>
   thread(account: string, id: string): Promise<Thread | null>
   original(account: string, id: string, messageId: string): Promise<string | null>
   attachment(account: string, id: string, messageId: string, part: string): Promise<AttachmentFile | null>

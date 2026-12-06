@@ -1,4 +1,4 @@
-import type { Attachment, DraftContent, Message, Thread, ThreadAction, ThreadList, Unsubscribe, View } from '../shared/types'
+import { PAGE_SIZE, type Attachment, type DraftContent, type Message, type Thread, type ThreadAction, type ThreadList, type Unsubscribe, type View } from '../shared/types'
 import { accountRow, aiRow, db } from './db'
 import { MailLimit, LIMITED_BODY } from './mailLimits'
 import { logoDomain } from './logos'
@@ -24,7 +24,6 @@ import {
 } from './text'
 import { parseUnsubscribe, postOneClick, shownUnsubscribe, UnsubscribeFailed, unsubscribeLink, type StoredUnsubscribe } from './unsubscribe'
 
-const PAGE = 40
 
 interface GmailPart {
   partId?: string
@@ -575,7 +574,7 @@ const deliver = async (account: string, mail: Outgoing, threadId?: string): Prom
   }
 }
 
-const searchCache = (account: string, query: string): StoredThread[] => {
+const searchCache = (account: string, query: string, limit: number): StoredThread[] => {
   const ascii = words(query).filter((word) => /^[a-z0-9]+$/.test(word))
   const rows = db
     .query<{ json: string }, string[]>(
@@ -603,26 +602,26 @@ const searchCache = (account: string, query: string): StoredThread[] => {
         ),
     )
     .toSorted((a, b) => last(b) - last(a))
-    .slice(0, PAGE)
+    .slice(0, limit)
 }
 
 export const gmailbox: Mailbox = {
-  async list(account, view, query): Promise<ThreadList> {
-    const params = new URLSearchParams({ maxResults: String(PAGE) })
+  async list(account, view, query, limit = PAGE_SIZE): Promise<ThreadList> {
+    const params = new URLSearchParams({ maxResults: String(limit) })
     if (query !== '') params.set('q', query)
     else {
       params.set('labelIds', LABEL[view])
       if (view === 'spam') params.set('includeSpamTrash', 'true')
     }
     const [listing, inbox] = await Promise.all([
-      gmail<{ threads?: { id: string; historyId: string }[] }>(account, `/threads?${params}`),
+      gmail<{ threads?: { id: string; historyId: string }[]; nextPageToken?: string }>(account, `/threads?${params}`),
       gmail<{ threadsUnread?: number }>(account, '/labels/INBOX'),
     ])
     const read = await mapLimit(listing.threads ?? [], 8, (item) => load(account, item.id, item.historyId).catch(() => null))
     const found = read.filter((thread) => thread !== null)
     const lost = read.length - found.length
     const seen = new Set(found.map((thread) => thread.id))
-    const candidates = query !== '' && isPlainQuery(query) ? searchCache(account, query).filter((thread) => !seen.has(thread.id)) : []
+    const candidates = query !== '' && isPlainQuery(query) ? searchCache(account, query, limit).filter((thread) => !seen.has(thread.id)) : []
     const checked = await mapLimit(candidates, 8, (thread) => current(account, thread.id).catch(() => null))
     const local = checked.flatMap((thread) => (thread && !trashed(thread) ? [thread] : []))
     const stored = [...found, ...local]
@@ -631,6 +630,7 @@ export const gmailbox: Mailbox = {
     return {
       threads,
       unread: inbox.threadsUnread ?? 0,
+      ...(listing.nextPageToken ? { more: true } : {}),
       ...(lost > 0 ? { problem: `${lost} ${lost === 1 ? 'thread' : 'threads'} could not be read.` } : {}),
     }
   },

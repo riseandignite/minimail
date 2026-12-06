@@ -1,4 +1,4 @@
-import { displayedReplyTarget } from '../shared/types'
+import { displayedReplyTarget, PAGE_SIZE } from '../shared/types'
 import type { DraftFields } from './drafts'
 import type { AccountRemoval, AppState, Attachment, Contact, OpenIn, OutgoingFile, SavedDraft, Thread, ThreadAction, ThreadList, Unsubscribe, Unsubscribed, View } from '../shared/types'
 
@@ -91,8 +91,8 @@ export interface SettingsChange {
 export const api = {
   state: () => call<AppState>('/api/state'),
   saveSettings: (change: SettingsChange) => send<AppState>('/api/settings', change, 'PUT'),
-  threads: (view: View, account: string, query: string) =>
-    call<ThreadList>(`/api/threads?${new URLSearchParams({ view, account, q: query })}`),
+  threads: (view: View, account: string, query: string, limit = PAGE_SIZE) =>
+    call<ThreadList>(`/api/threads?${new URLSearchParams({ view, account, q: query, limit: String(limit) })}`),
   contacts: () => call<{ contacts: Contact[] }>('/api/contacts'),
   act: (account: string, id: string, action: ThreadAction) =>
     send<{ ok: true }>('/api/threads/act', { account, id, action }),

@@ -236,6 +236,11 @@ textarea:focus-visible {
   padding: 0;
 }
 
+.more {
+  margin: 14px 0 0;
+  padding: 6px 0;
+}
+
 .avatar {
   flex: none;
   width: 18px;
