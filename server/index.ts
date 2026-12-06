@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import app from '../index.html'
@@ -41,6 +42,7 @@ import { gmailbox, PART_ID } from './gmail'
 import { rankContacts } from './contacts'
 import { lastAt, listedUpTo } from './merge'
 import { logo } from './logos'
+import { ORIGINAL_HEIGHT_SCRIPT } from './original'
 import { forgetSnoozes, LONGEST_SNOOZE_MS, snooze, snoozedUntil, unsnooze, wakeSnoozes } from './snooze'
 import { conversationWatcher, waitsForTag, type Waiting } from './watch'
 import { agentsEnabled, mcp, mcpMoved, setAgentsEnabled } from './mcp'
@@ -293,10 +295,13 @@ const outgoingFiles = (fields: Record<string, unknown>): FileToSend[] => {
   })
 }
 
+const ORIGINAL_HEIGHT_HASH = `'sha256-${createHash('sha256').update(ORIGINAL_HEIGHT_SCRIPT).digest('base64')}'`
+
 const originalRules = (pictures: boolean): string =>
   [
-    'sandbox allow-popups allow-popups-to-escape-sandbox',
+    'sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox',
     "default-src 'none'",
+    `script-src ${ORIGINAL_HEIGHT_HASH}`,
     "style-src 'unsafe-inline'",
     `img-src data:${pictures ? ' https:' : ''}`,
     'font-src data:',
@@ -311,8 +316,10 @@ const originalPage = (content: string, images: boolean, status = 200): Response 
   new Response(
     '<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light">' +
       '<base target="_blank">' +
+      `<script>${ORIGINAL_HEIGHT_SCRIPT}</script>` +
       '<style>html{background:#fff;color:#000;font:14px/1.5 system-ui,sans-serif}' +
-      'body{margin:0;overflow-wrap:anywhere}img{max-width:100%;height:auto}</style></head><body>' +
+      'html,body{height:auto!important;min-height:0!important}' +
+      'body{display:flow-root;margin:0;overflow-wrap:anywhere}img{max-width:100%;height:auto}</style></head><body>' +
       content +
       '</body></html>',
     {

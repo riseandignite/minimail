@@ -2,9 +2,10 @@ import { expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createHmac } from 'node:crypto'
+import { createHash, createHmac } from 'node:crypto'
 import { Database } from 'bun:sqlite'
 import { displayedReplyTarget, type AccountRemoval, type AppState, type Thread, type ThreadList } from '../shared/types'
+import { ORIGINAL_HEIGHT_SCRIPT } from '../server/original'
 import { KEY_HEADER, printedTicket, redeem, unlock } from './fixtures/unlock'
 
 const owner = 'owner@example.test'
@@ -163,15 +164,17 @@ for (const mode of ['ok', 'rejected', 'offline', 'locked']) {
   }))
 }
 
-test('the original of a message is served as a foreign page that can run nothing', () => withServer(async (_dir, origin) => {
+test('the original of a message is served as a foreign page that runs only its own height report', () => withServer(async (_dir, origin) => {
   const address = 'original?' + new URLSearchParams({ account: owner, id: 't0', message: 't0-page', pass: pass(owner, 't0') })
   const page = await fetch(origin + '/api/' + address)
   expect(page.status).toBe(200)
   expect(page.headers.get('content-type')).toStartWith('text/html')
   const rules = page.headers.get('content-security-policy') ?? ''
-  expect(rules).toStartWith('sandbox allow-popups allow-popups-to-escape-sandbox;')
-  expect(rules).not.toContain('allow-scripts')
+  expect(rules).toStartWith('sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox;')
   expect(rules).not.toContain('allow-same-origin')
+  const scriptRule = rules.split('; ').find((rule) => rule.startsWith('script-src ')) ?? ''
+  const heightHash = createHash('sha256').update(ORIGINAL_HEIGHT_SCRIPT).digest('base64')
+  expect(scriptRule).toBe(`script-src 'sha256-${heightHash}'`)
   expect(rules).toContain("default-src 'none'")
   expect(rules).toContain('img-src data:;')
   const withPictures = await fetch(origin + '/api/' + address + '&pictures=1')

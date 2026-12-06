@@ -141,6 +141,39 @@ const Attached = ({
   )
 }
 
+const TALLEST_ORIGINAL = 100_000
+
+const reportedHeight = (data: unknown): number | null => {
+  if (typeof data !== 'object' || data === null || !('originalHeight' in data)) return null
+  const height = data.originalHeight
+  return typeof height === 'number' && Number.isFinite(height) && height > 0 ? Math.min(height, TALLEST_ORIGINAL) : null
+}
+
+const Original = ({ title, src }: { readonly title: string; readonly src: string }) => {
+  const frame = useRef<HTMLIFrameElement>(null)
+  const [height, setHeight] = useState<number | null>(null)
+  useEffect(() => {
+    const measure = (event: MessageEvent) => {
+      if (event.source === null || event.source !== frame.current?.contentWindow) return
+      const reported = reportedHeight(event.data)
+      if (reported !== null) setHeight(reported)
+    }
+    window.addEventListener('message', measure)
+    return () => window.removeEventListener('message', measure)
+  }, [])
+  return (
+    <iframe
+      ref={frame}
+      className="original"
+      title={title}
+      sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+      referrerPolicy="no-referrer"
+      src={src}
+      style={height === null ? undefined : { height }}
+    />
+  )
+}
+
 const ORIGINAL_KEY = 'minimail:original'
 const originalWanted = (): boolean => {
   try {
@@ -416,11 +449,8 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
                 <span className="when">{formatFull(message.at)}</span>
               </div>
               {showsOriginal(message) ? (
-                <iframe
-                  className="original"
+                <Original
                   title={`Original message from ${message.from}`}
-                  sandbox="allow-popups allow-popups-to-escape-sandbox"
-                  referrerPolicy="no-referrer"
                   src={api.originalUrl(thread, message.id, pictures.has(message.id))}
                 />
               ) : (
