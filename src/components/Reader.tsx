@@ -23,6 +23,7 @@ interface Props {
   readonly onUnsubscribed: (done: Unsubscribed) => void
   readonly onForward: () => void
   readonly onSnooze: () => void
+  readonly onBack: () => void
 }
 
 type Summary = { status: 'idle' } | { status: 'loading' } | { status: 'done'; text: string }
@@ -57,7 +58,7 @@ const toolsFor = (thread: Thread, onAct: Props['onAct'], onSnooze: () => void): 
   const snooze = { label: thread.snoozedUntil === undefined ? 'Snooze' : `Snoozed until ${formatAhead(thread.snoozedUntil)}`, onSelect: onSnooze }
   if (!thread.inInbox) return [{ label: 'Move to inbox', onSelect: () => onAct('inbox') }, snooze]
   return [
-    { label: 'Archive', onSelect: () => onAct('archive') },
+    { label: 'Archive', onSelect: () => onAct('archive'), strong: true },
     snooze,
     { label: 'Spam', onSelect: () => onAct('spam') },
     { label: 'Unread', onSelect: () => onAct('unread') },
@@ -217,7 +218,7 @@ const senderLine = (message: Message, accountLabel: string): string =>
     .filter((part) => part !== '')
     .join(' ')
 
-export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply, stored, onDraft, onUnsubscribed, onForward, onSnooze }: Props) => {
+export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply, stored, onDraft, onUnsubscribed, onForward, onSnooze, onBack }: Props) => {
   const last = thread.messages[thread.messages.length - 1]
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(last ? [last.id] : []))
   const [start] = useState(() => startFrom(thread, stored))
@@ -343,20 +344,34 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
   }
 
   const how = thread.inSpam ? undefined : thread.unsubscribe
-  const tools: Tool[] = [
-    ...toolsFor(thread, onAct, onSnooze),
-    ...(how
-      ? [{ label: unsubscribing ? 'Unsubscribing…' : 'Unsubscribe', title: WAYS[how.via](how.to), onSelect: () => void unsubscribe(how) }]
-      : []),
-    ...(summary.status === 'idle' ? [{ label: 'Summarize', onSelect: () => void runSummary() }] : []),
-    { label: 'Forward', onSelect: onForward },
-  ]
+  const fromSender = thread.messages.filter((message) => !message.mine).at(-1)
+  const unsubscribeOnSender = how !== undefined && fromSender !== undefined && isOpen(fromSender.id)
+  const unsubscribeButton = how && (
+    <button type="button" title={WAYS[how.via](how.to)} onClick={() => void unsubscribe(how)}>
+      {unsubscribing ? 'Unsubscribing…' : 'Unsubscribe'}
+    </button>
+  )
+  const forwardButton = (
+    <button type="button" onClick={onForward}>
+      Forward
+    </button>
+  )
 
   return (
     <>
-      <Header {...header} tools={tools} />
+      <Header {...header} tools={toolsFor(thread, onAct, onSnooze)} onBack={onBack} />
       <article className="thread">
         <h1>{thread.subject}</h1>
+        {(summary.status === 'idle' || (how && !unsubscribeOnSender)) && (
+          <div className="thread-tools">
+            {summary.status === 'idle' && (
+              <button type="button" onClick={() => void runSummary()}>
+                Summarize
+              </button>
+            )}
+            {!unsubscribeOnSender && unsubscribeButton}
+          </div>
+        )}
         {unsubscribeProblem && <p className="problem">{unsubscribeProblem}</p>}
         {summary.status === 'loading' && <p className="summary">Summarizing…</p>}
         {summary.status === 'done' && <SummaryLines text={summary.text} />}
@@ -368,6 +383,7 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
                 <Avatar name={message.from} logo={api.logoUrl(thread, message.logo)} />
                 <span className="name">{message.from}</span>
                 <span className="to">{senderLine(message, accountLabel)}</span>
+                {unsubscribeOnSender && message.id === fromSender.id && unsubscribeButton}
                 {showsOriginal(message) && !pictures.has(message.id) && (
                   <button
                     type="button"
@@ -469,7 +485,10 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
               }}
             />
             {signature !== '' && <Signature text={signature} />}
-            <Files files={files} disabled={busy !== null} onChange={setFiles} />
+            <div className="reply-more">
+              {forwardButton}
+              <Files files={files} disabled={busy !== null} onChange={setFiles} />
+            </div>
             <div className="reply-actions">
               <button type="submit" className="strong" disabled={blocked}>
                 {loadingFiles ? 'Attaching…' : 'Send'}
@@ -481,6 +500,7 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
             </div>
           </form>
         )}
+        {thread.inSpam && <div className="reply-more">{forwardButton}</div>}
       </article>
     </>
   )

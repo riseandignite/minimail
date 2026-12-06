@@ -159,8 +159,14 @@ textarea:focus-visible {
   color: var(--faint);
 }
 
-.views button[aria-current='page'] {
+.views button[aria-current='page'],
+.views .back {
   color: var(--ink);
+}
+
+.chevron {
+  margin-right: 6px;
+  color: var(--faint);
 }
 
 .count {
@@ -176,6 +182,8 @@ textarea:focus-visible {
 }
 
 .tools button,
+.thread-tools button,
+.reply-more > button,
 .reply-actions button,
 .settings button,
 .files > button {
@@ -215,12 +223,15 @@ textarea:focus-visible {
 }
 
 @media (hover: hover) {
-  .views button:not([aria-current='page']):hover,
+  .views button:not([aria-current='page']):not(.back):hover,
   .sub button:not([aria-pressed='true']):hover {
     color: var(--soft);
   }
 
   .tools button:hover,
+  .views .back:hover .chevron,
+  .thread-tools button:hover,
+  .reply-more > button:hover,
   .msg-head button:hover,
   .reply-actions button:not(:disabled):hover,
   .settings button:not(:disabled):hover,
@@ -414,6 +425,12 @@ img.avatar {
   font-weight: 600;
   line-height: 1.3;
   letter-spacing: -0.01em;
+}
+
+.thread-tools {
+  display: flex;
+  gap: 16px;
+  margin-top: 6px;
 }
 
 .summary {
@@ -671,8 +688,16 @@ img.avatar {
   margin-top: 6px;
 }
 
-.reply .files {
+.reply-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
   margin-top: 10px;
+}
+
+.thread > .reply-more {
+  margin-top: 26px;
 }
 
 .signature-preview {
