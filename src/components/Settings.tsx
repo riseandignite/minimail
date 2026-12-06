@@ -225,6 +225,16 @@ export const Settings = ({ app, header, onApp }: Props) => {
       <div className="settings">
 
         <section>
+          <h2>Reading</h2>
+          <Switch label="Load pictures" on={settings.pictures} onChange={(pictures) => void change({ pictures })}>
+            <p className="faint">
+              Shows pictures kept on the sender’s side when a message is shown as the original. Loading them
+              tells the sender you opened the message, when, and roughly where you are.
+            </p>
+          </Switch>
+        </section>
+
+        <section>
           <h2>Claude</h2>
           {settings.demo ? (
             <p>Demo mail never goes to Claude: its summaries and drafts are stand-ins.</p>

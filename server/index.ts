@@ -458,6 +458,7 @@ const state = async (): Promise<AppState> => {
       secretsIn: secrets.place(),
       tagMail: tagMailEnabled(),
       autoSpam: kv.flag('auto_spam', false),
+      pictures: kv.flag('pictures', false),
       agents: agentsEnabled(),
       ...(agentsEnabled() && agentSocket !== null ? { agentCommand: agentCommand(agentSocket) } : {}),
       ...(IN_APP ? { openIn: openIn() } : {}),
@@ -495,6 +496,7 @@ const listen = (hostname: string, port: number) => Bun.serve({
         if (typeof fields.autoSpam === 'boolean' && fields.autoSpam !== kv.flag('auto_spam', false)) taggingGeneration++
         if (typeof fields.tagMail === 'boolean') kv.set('tag_mail', fields.tagMail ? '1' : '0')
         if (typeof fields.autoSpam === 'boolean') kv.set('auto_spam', fields.autoSpam ? '1' : '0')
+        if (typeof fields.pictures === 'boolean') kv.set('pictures', fields.pictures ? '1' : '0')
         if (typeof fields.agents === 'boolean') setAgentsEnabled(fields.agents)
         if (appControls && typeof fields.startAtLogin === 'boolean') appControls.setStartsAtLogin(fields.startAtLogin)
         const place = fields.openIn

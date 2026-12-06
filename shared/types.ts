@@ -119,6 +119,7 @@ export interface Settings {
   readonly secretsIn: 'keychain' | 'file' | 'mixed'
   readonly tagMail: boolean
   readonly autoSpam: boolean
+  readonly pictures: boolean
   readonly agents: boolean
   readonly agentCommand?: { readonly command: string; readonly args: readonly string[] }
   readonly openIn?: OpenIn

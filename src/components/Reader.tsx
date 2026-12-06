@@ -15,6 +15,7 @@ interface Props {
   readonly thread: Thread
   readonly accountLabel: string
   readonly signature: string
+  readonly pictures: boolean
   readonly header: HeaderProps
   readonly onAct: (action: ThreadAction) => void
   readonly onReply: (body: string, files: readonly OutgoingFile[], people: Recipients, saved: Promise<SavedIn | null>) => void
@@ -261,7 +262,7 @@ const senderLine = (message: Message, accountLabel: string): string =>
     .filter((part) => part !== '')
     .join(' ')
 
-export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply, stored, onDraft, onUnsubscribed, onForward, onSnooze }: Props) => {
+export const Reader = ({ thread, accountLabel, signature, pictures, header, onAct, onReply, stored, onDraft, onUnsubscribed, onForward, onSnooze }: Props) => {
   const last = thread.messages[thread.messages.length - 1]
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(last ? [last.id] : []))
   const [start] = useState(() => startFrom(thread, stored))
@@ -326,7 +327,6 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
   const [unsubscribeProblem, setUnsubscribeProblem] = useState<string | null>(null)
   const [original, setOriginal] = useState(originalWanted)
   const showsOriginal = (message: Message): boolean => original && message.html === true
-  const [pictures, setPictures] = useState<ReadonlySet<string>>(() => new Set())
 
   const toggleOriginal = () => {
     try {
@@ -432,15 +432,6 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
                 <span className="name">{message.from}</span>
                 <span className="to">{senderLine(message, accountLabel)}</span>
                 {unsubscribeOnSender && message.id === fromSender.id && unsubscribeButton}
-                {showsOriginal(message) && !pictures.has(message.id) && (
-                  <button
-                    type="button"
-                    title="Load pictures kept on the sender’s side. This tells the sender you opened the message."
-                    onClick={() => setPictures(new Set([...pictures, message.id]))}
-                  >
-                    Pictures
-                  </button>
-                )}
                 {message.html && (
                   <button type="button" aria-pressed={original} onClick={toggleOriginal}>
                     {original ? 'Text' : 'Original'}
@@ -451,7 +442,7 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
               {showsOriginal(message) ? (
                 <Original
                   title={`Original message from ${message.from}`}
-                  src={api.originalUrl(thread, message.id, pictures.has(message.id))}
+                  src={api.originalUrl(thread, message.id, pictures)}
                 />
               ) : (
                 <Body text={message.body} />

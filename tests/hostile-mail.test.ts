@@ -804,7 +804,7 @@ test('the list shows the name alone; an open thread shows the address and the wa
   expect(row.match(/<img/g)).toHaveLength(1)
   expect(row).toContain('src="/api/logo/shop.example"')
   const read = (messages: typeof thread.messages): string => renderToStaticMarkup(createElement(Reader, {
-    thread: { ...thread, messages }, accountLabel: 'Me', signature: '',
+    thread: { ...thread, messages }, accountLabel: 'Me', signature: '', pictures: false,
     header: { current: 'inbox', unread: 0, onView: noop }, onAct: noop, onReply: async () => {}, onUnsubscribed: noop, onForward: noop, onSnooze: noop, onDraft: noop,
   }))
   expect(read([sender, first('honest')]).match(/class="msg folded"[^>]*>(.*?)<\/button>/s)?.[1]).toContain('(not verified)')
@@ -864,7 +864,7 @@ test('unsubscribe is offered only by senders Gmail confirmed, and shows where it
   const { Reader } = await import('../src/components/Reader')
   const noop = () => {}
   const page = renderToStaticMarkup(createElement(Reader, {
-    thread: find('newsletter'), accountLabel: 'Me', signature: '',
+    thread: find('newsletter'), accountLabel: 'Me', signature: '', pictures: false,
     header: { current: 'inbox', unread: 0, onView: noop }, onAct: noop, onReply: async () => {}, onUnsubscribed: noop, onForward: noop, onSnooze: noop, onDraft: noop,
   }))
   expect(page).toContain('title="Tells news.example to stop sending you this, then archives it.">Unsubscribe</button>')

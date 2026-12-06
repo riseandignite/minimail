@@ -755,6 +755,7 @@ export const App = () => {
           thread={notLeaving(openThread) ?? openThread}
           accountLabel={labelOf(openThread.account)}
           signature={accounts.find((account) => account.id === openThread.account)?.signature ?? ''}
+          pictures={app.settings.pictures}
           header={header}
           onAct={(action) => perform(openThread, action)}
           onReply={(body, files, people, saved) => sendReply(openThread, body, files, people, saved)}

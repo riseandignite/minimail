@@ -143,6 +143,18 @@ test('first use is private and disabling tagging cancels work waiting for the CL
   expect(batches[1][0].subject).toBe('Queue barrier')
 }))
 
+test('pictures from the sender stay off until turned on, and the choice is kept', () => withServer(async (_dir, origin) => {
+  const first: AppState = await (await request(origin, 'state')).json()
+  expect(first.settings.pictures).toBe(false)
+  const on: AppState = await (await request(origin, 'settings', { pictures: true }, 'PUT')).json()
+  expect(on.settings.pictures).toBe(true)
+  const kept: AppState = await (await request(origin, 'state')).json()
+  expect(kept.settings.pictures).toBe(true)
+  await request(origin, 'settings', { pictures: 'yes' }, 'PUT')
+  const unchanged: AppState = await (await request(origin, 'state')).json()
+  expect(unchanged.settings.pictures).toBe(true)
+}))
+
 test('an oversized Gmail response leaves a visible limited thread alongside readable mail', () => withServer(async (dir, origin) => {
   writeFileSync(join(dir, 'limited'), '')
   const listing: ThreadList = await (await request(origin, 'threads')).json()
