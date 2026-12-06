@@ -25,6 +25,8 @@ export interface ReplyDraft {
   readonly saved: SavedIn | null
   readonly review?: boolean
   readonly note?: string
+  readonly at?: number
+  readonly savedAt?: number
 }
 
 export const defaultPeople = (thread: Thread): Recipients => ({ to: thread.replyTo ?? '', cc: thread.replyCc ?? '' })
@@ -55,15 +57,26 @@ export interface DraftSaver {
 
 const SAVE_AFTER_MS = 1500
 
+export interface SaverOptions {
+  readonly onSaved?: (saved: SavedIn | null) => void
+  readonly onFailed?: (error: unknown) => void
+  readonly paused?: boolean
+}
+
 export const useDraftSaver = (
   content: DraftFields | null,
   initial: { readonly saved: SavedIn | null; readonly content: DraftFields | null },
-  onSaved?: (saved: SavedIn | null) => void,
+  options: SaverOptions = {},
 ): DraftSaver => {
   const latest = useRef(content)
   latest.current = content
-  const reported = useRef(onSaved)
-  reported.current = onSaved
+  const reported = useRef(options.onSaved)
+  reported.current = options.onSaved
+  const failed = useRef(options.onFailed)
+  failed.current = options.onFailed
+  const paused = options.paused === true
+  const pausedRef = useRef(paused)
+  pausedRef.current = paused
   const saved = useRef<SavedIn | null>(initial.saved)
   const savedKey = useRef<string | null>(initial.content ? contentKey(initial.content) : null)
   const chain = useRef<Promise<void>>(Promise.resolve())
@@ -100,27 +113,33 @@ export const useDraftSaver = (
         savedKey.current = key
         reported.current?.(saved.current)
       })
-      .catch(() => undefined)
+      .catch((error: unknown) => failed.current?.(error))
     return chain.current
   }
 
   const key = content ? contentKey(content) : null
   useEffect(() => {
-    if (key === null || key === savedKey.current) return
+    if (paused || key === null || key === savedKey.current) return
     cancelTimer()
     timer.current = setTimeout(() => void run(), SAVE_AFTER_MS)
-  }, [key])
+  }, [key, paused])
 
-  useEffect(
-    () => () => {
-      if (cancelTimer()) void run()
-    },
-    [],
-  )
+  useEffect(() => {
+    const onHide = (event: Event) => {
+      if ((event.type === 'pagehide' || document.visibilityState === 'hidden') && cancelTimer()) void run()
+    }
+    document.addEventListener('visibilitychange', onHide)
+    window.addEventListener('pagehide', onHide)
+    return () => {
+      document.removeEventListener('visibilitychange', onHide)
+      window.removeEventListener('pagehide', onHide)
+      if (cancelTimer() && !pausedRef.current) void run()
+    }
+  }, [])
 
   return {
     flush: async () => {
-      await run()
+      if (!pausedRef.current) await run()
       return saved.current
     },
     handOff: async () => {

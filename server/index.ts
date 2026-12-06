@@ -568,6 +568,7 @@ const listen = (hostname: string, port: number) => Bun.serve({
           headers: {
             'Content-Type': 'application/octet-stream',
             'X-Minimail-Type': mediaType(file.type ?? ''),
+            'X-Minimail-Name': encodeURIComponent(file.name),
             'Content-Disposition': downloadAs(file.name),
             'Content-Security-Policy': "sandbox; default-src 'none'",
             'X-Content-Type-Options': 'nosniff',
@@ -630,6 +631,7 @@ const listen = (hostname: string, port: number) => Bun.serve({
         const account = knownAccount(text(fields, 'account'))
         const to = addressField(fields, 'to', 'To')
         if (to === '') throw new Refusal('Add someone to send this to.', 400)
+        const drafted = draftId(fields)
         await mailbox.send(account, {
           to,
           cc: addressField(fields, 'cc', 'Cc'),
@@ -639,7 +641,7 @@ const listen = (hostname: string, port: number) => Bun.serve({
           files: outgoingFiles(fields),
         })
         knownContacts = null
-        await dropDraft(account, draftId(fields))
+        await dropDraft(account, drafted)
         return json({ ok: true })
       }),
     },
@@ -648,6 +650,7 @@ const listen = (hostname: string, port: number) => Bun.serve({
       POST: api(async (request) => {
         const fields = await body(request)
         const account = knownAccount(text(fields, 'account'))
+        const drafted = draftId(fields)
         const thread = await mailbox.reply(
           account,
           threadId(fields),
@@ -657,7 +660,6 @@ const listen = (hostname: string, port: number) => Bun.serve({
           replyPeople(fields),
         )
         knownContacts = null
-        const drafted = draftId(fields)
         if (!drafted) return json(forPage(thread))
         await dropDraft(account, drafted)
         return json(forPage((await mailbox.thread(account, thread.id)) ?? thread))

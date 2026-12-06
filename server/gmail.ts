@@ -298,10 +298,12 @@ const listUnsubscribe = (payload: GmailPart): StoredUnsubscribe | null => {
 
 const headerText = (payload: GmailPart, name: string): string => displayText(decodeHeader(headers(payload, name).join(', ')), 20_000)
 
-const storedDraft = (message: GmailMessage, isReply: boolean, budget: PartBudget): StoredDraft => {
+const storedDraft = (message: GmailMessage, isReply: boolean): StoredDraft => {
   const payload = message.payload ?? {}
-  const { body, attachments } = readMessage(payload, isReply, budget)
+  const read = readMessage(payload, isReply, { parts: 0, bytes: 2_000_000 })
+  const { body, attachments } = read
   return {
+    ...('partial' in read && read.partial ? { partial: true } : {}),
     messageId: message.id,
     to: headerText(payload, 'To'),
     cc: headerText(payload, 'Cc'),
@@ -343,21 +345,35 @@ const toStored = (raw: GmailThread): StoredThread => {
     }
   })
   const subject = displayText(decodeHeader(header((delivered[0] ?? latestDraft)?.payload, 'Subject'))) || 'No subject'
-  const draft = latestDraft ? storedDraft(latestDraft, delivered.length > 0, budget) : null
+  const draft = latestDraft ? storedDraft(latestDraft, delivered.length > 0) : null
   return { id: raw.id, subject, messages, draft }
 }
 
+const deliveredMessages = (stored: StoredThread): StoredMessage[] =>
+  stored.messages.filter((message) => !message.labels.some((label) => ['SPAM', 'TRASH', 'DRAFT'].includes(label)))
+
 const replyTarget = (stored: StoredThread): StoredMessage | undefined => {
-  const available = stored.messages.filter((message) => !message.labels.some((label) => ['SPAM', 'TRASH', 'DRAFT'].includes(label)))
+  const available = deliveredMessages(stored)
   return available.findLast((message) => !message.mine) ?? available.at(-1)
 }
 
 const replyRecipients = (target: StoredMessage): string[] =>
   parseAddresses(target.mine ? target.to : target.replyTo).map((address) => address.email)
 
-const replyCopies = (target: StoredMessage, own: string, to: readonly string[]): string[] => {
+const copiedFrom = (stored: StoredThread, target: StoredMessage, own: string): string => {
+  const available = deliveredMessages(stored)
+  const lastOwn = available.slice(available.indexOf(target) + 1).findLast((message) => message.mine)
+  if (lastOwn) return `${lastOwn.to}, ${lastOwn.cc ?? ''}`
+  if (target.mine) return target.cc ?? ''
+  if (target.authentication === 'fail') return ''
+  const everyone = `${target.to}, ${target.cc ?? ''}`
+  const named = parseAddresses(everyone).some(({ email }) => email.toLowerCase() === own.toLowerCase())
+  return named ? everyone : ''
+}
+
+const replyCopies = (stored: StoredThread, target: StoredMessage, own: string, to: readonly string[]): string[] => {
   const skip = new Set([own, ...to].map((email) => email.toLowerCase()))
-  const people = parseAddresses(target.mine ? target.cc ?? '' : `${target.to}, ${target.cc ?? ''}`)
+  const people = parseAddresses(copiedFrom(stored, target, own))
   return people.flatMap(({ email }) => {
     const key = email.toLowerCase()
     if (email === '' || skip.has(key)) return []
@@ -390,18 +406,29 @@ const draftIds = new Map<string, string>()
 const draftsLearned = new Map<string, number>()
 const draftKey = (account: string, messageId: string): string => JSON.stringify([account, messageId])
 
+const DRAFT_PAGES = 10
+const RELEARN_DRAFTS_MS = 10_000
+
 const learnDraftIds = async (account: string): Promise<void> => {
-  draftsLearned.set(account, Date.now())
-  const listing = await gmail<{ drafts?: { id: string; message?: { id?: string } }[] }>(
-    account,
-    '/drafts?maxResults=500&fields=drafts(id,message/id)',
-  )
-  for (const draft of listing.drafts ?? []) if (draft.message?.id) draftIds.set(draftKey(account, draft.message.id), draft.id)
+  const started = Date.now()
+  let page: string | undefined
+  for (let read = 0; read < DRAFT_PAGES; read++) {
+    const params = new URLSearchParams({ maxResults: '500', fields: 'drafts(id,message/id),nextPageToken' })
+    if (page) params.set('pageToken', page)
+    const listing = await gmail<{ drafts?: { id: string; message?: { id?: string } }[]; nextPageToken?: string }>(
+      account,
+      `/drafts?${params}`,
+    )
+    for (const draft of listing.drafts ?? []) if (draft.message?.id) draftIds.set(draftKey(account, draft.message.id), draft.id)
+    page = listing.nextPageToken
+    if (!page) break
+  }
+  draftsLearned.set(account, started)
 }
 
 const withDraftIds = async (account: string, stored: readonly StoredThread[]): Promise<void> => {
   const unknown = stored.some((thread) => thread.draft && !draftIds.has(draftKey(account, thread.draft.messageId)))
-  if (unknown && Date.now() - (draftsLearned.get(account) ?? 0) > 60_000) await learnDraftIds(account).catch(() => undefined)
+  if (unknown && Date.now() - (draftsLearned.get(account) ?? 0) > RELEARN_DRAFTS_MS) await learnDraftIds(account).catch(() => undefined)
 }
 
 const draftIdOf = (account: string, draft: StoredDraft): string | undefined => draftIds.get(draftKey(account, draft.messageId))
@@ -420,7 +447,7 @@ const toThread = (account: string, stored: StoredThread): Thread => {
         .map((email) => email || '(unreadable address)')
         .join(', ') || '(unreadable address)'
     : ''
-  const replyCc = target ? replyCopies(target, fromHeader(account), replyRecipients(target)).join(', ') : ''
+  const replyCc = target ? replyCopies(stored, target, fromHeader(account), replyRecipients(target)).join(', ') : ''
   const tag = aiRow(account, stored.id)?.tag ?? undefined
   const unsubscribe = unsubscribeTarget(stored)
   return {
@@ -751,10 +778,12 @@ export const gmailbox: Mailbox = {
   },
 
   async saveDraft(account, draft) {
-    const reply = draft.threadId ? await load(account, draft.threadId) : null
+    const reply = draft.threadId ? await current(account, draft.threadId) : null
+    if (draft.threadId && !reply) throw new Error('Thread not found.')
+    if (reply?.draft?.partial) throw new Error('This thread has a draft too large to change in Minimail. Open it in Gmail.')
     const target = reply ? replyTarget(reply) : undefined
     let id = draft.id
-    if (!id && reply?.draft) {
+    if (!id && reply?.draft && !draft.fresh) {
       if (!draftIdOf(account, reply.draft)) await learnDraftIds(account)
       id = draftIdOf(account, reply.draft)
     }

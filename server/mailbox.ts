@@ -18,6 +18,7 @@ export interface FileToSend {
 }
 
 export interface DraftToSave {
+  readonly fresh?: boolean
   readonly id?: string
   readonly threadId?: string
   readonly to: string

@@ -11,6 +11,7 @@ interface Props {
   readonly draft: Draft
   readonly accounts: readonly Account[]
   readonly header: HeaderProps
+  readonly attaching: boolean
   readonly onChange: (draft: Draft) => void
   readonly onSend: () => void
   readonly onDiscard: () => void
@@ -22,10 +23,10 @@ const nextAccount = (draft: Draft, accounts: readonly Account[]): Draft => {
   return next ? { ...draft, account: next.id } : draft
 }
 
-export const Compose = ({ draft, accounts, header, onChange, onSend, onDiscard }: Props) => {
+export const Compose = ({ draft, accounts, header, attaching, onChange, onSend, onDiscard }: Props) => {
   const from = accounts.find((account) => account.id === draft.account)
   const [copies, setCopies] = useState(draft.cc !== '' || draft.bcc !== '')
-  const ready = from !== undefined && draft.to.trim() !== '' && draft.body.trim() !== ''
+  const ready = from !== undefined && draft.to.trim() !== '' && draft.body.trim() !== '' && !attaching
   const send = () => {
     if (ready) onSend()
   }
@@ -37,7 +38,7 @@ export const Compose = ({ draft, accounts, header, onChange, onSend, onDiscard }
         toolsOnTop
         tools={[
           { label: 'Discard', onSelect: onDiscard },
-          { label: 'Send', onSelect: send, strong: ready },
+          { label: attaching ? 'Attaching…' : 'Send', onSelect: send, strong: ready },
         ]}
       />
       <form

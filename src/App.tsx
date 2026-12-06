@@ -56,7 +56,17 @@ export const App = () => {
   const refreshAfterSave = () => {
     if (latest.current.screen.kind === 'list') void refreshRef.current()
   }
-  const composeSaver = useDraftSaver(state.draft, { saved: null, content: state.draft }, refreshAfterSave)
+  const [attachingTo, setAttachingTo] = useState<string | null>(null)
+  const attaching = attachingTo !== null && attachingTo === state.draft.key
+  const composeSaver = useDraftSaver(
+    state.draft,
+    { saved: null, content: state.draft },
+    {
+      onSaved: refreshAfterSave,
+      onFailed: (error) => dispatch({ type: 'toast', toast: { text: `Draft not saved: ${errorText(error)}` } }),
+      paused: attaching,
+    },
+  )
   const replies = useRef(new Map<string, ReplyDraft>())
   const replyKey = (thread: Thread): string => `${thread.account}:${thread.id}`
   const [replyVersion, setReplyVersion] = useState(0)
@@ -294,17 +304,35 @@ export const App = () => {
   }
 
   const fetchFiles = async (key: string, fetching: Fetching | null) => {
-    for (const attachment of fetching?.attachments ?? []) {
-      try {
-        const file = await api.fetchAttachment(fetching!.account, fetching!.id, fetching!.messageId, attachment)
-        dispatch({ type: 'draftFiles', key, files: [file] })
-      } catch (error) {
-        dispatch({ type: 'toast', toast: { text: `${attachment.name} could not be added: ${errorText(error)}` } })
+    if (!fetching || fetching.attachments.length === 0) return
+    setAttachingTo(key)
+    try {
+      for (const attachment of fetching.attachments) {
+        try {
+          const file = await api.fetchAttachment(fetching.account, fetching.id, fetching.messageId, attachment)
+          dispatch({ type: 'draftFiles', key, files: [file] })
+        } catch (error) {
+          dispatch({
+            type: 'toast',
+            toast: { text: `${attachment.name} could not be added, so saving or sending this draft leaves it out: ${errorText(error)}` },
+          })
+        }
       }
+    } finally {
+      setAttachingTo((current) => (current === key ? null : current))
     }
   }
 
   const openSaved = async (thread: Thread) => {
+    if (thread.draft?.partial) {
+      dispatch({ type: 'toast', toast: { text: 'This draft is too long to open here. Finish it in Gmail.' } })
+      return
+    }
+    if (thread.draft && !thread.draft.id) {
+      dispatch({ type: 'toast', toast: { text: 'Still looking up this draft. Try again in a moment.' } })
+      void refresh()
+      return
+    }
     const loaded = savedDraft(thread)
     if (!loaded) return
     await composeSaver.flush()
@@ -376,15 +404,18 @@ export const App = () => {
   }
 
   const forward = async (thread: Thread) => {
-    const message = thread.messages.at(-1)
-    if (!message) return
+    if (thread.messages.some((message) => message.partial)) {
+      dispatch({ type: 'toast', toast: { text: 'This conversation is too long to forward from here. Forward it in Gmail.' } })
+      return
+    }
     const when = (time: number) => new Date(time).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
-    const { draft, fetching } = forwardDraft(thread, message, when)
+    const forwarded = forwardDraft(thread, accounts.find((account) => account.id === thread.account)?.email ?? 'me', when)
+    if (!forwarded) return
     await composeSaver.flush()
     composeSaver.restart(null, null)
-    dispatch({ type: 'draft', draft })
+    dispatch({ type: 'draft', draft: forwarded.draft })
     go({ kind: 'compose' })
-    void fetchFiles(draft.key, fetching)
+    void fetchFiles(forwarded.draft.key, forwarded.fetching)
   }
 
   const restoreCompose = async (mail: Draft, saved: SavedIn | null) => {
@@ -641,6 +672,7 @@ export const App = () => {
           accounts={accounts}
           header={header}
           onChange={(draft) => dispatch({ type: 'draft', draft })}
+          attaching={attaching}
           onSend={sendDraft}
           onDiscard={() => void discardDraft()}
         />

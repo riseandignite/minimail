@@ -54,35 +54,42 @@ export const savedDraft = (thread: Thread): { readonly draft: Draft; readonly fe
   }
 }
 
-const forwardedFrom = (message: Message): string =>
-  message.mine || !message.address || message.address === message.from ? message.from : `${message.from} <${message.address}>`
+const forwardedFrom = (message: Message, own: string): string => {
+  if (message.mine) return own
+  return !message.address || message.address === message.from ? message.from : `${message.from} <${message.address}>`
+}
+
+const forwardedBlock = (thread: Thread, message: Message, own: string, when: (time: number) => string): string =>
+  [
+    '---------- Forwarded message ----------',
+    `From: ${forwardedFrom(message, own)}`,
+    `Date: ${when(message.at)}`,
+    `Subject: ${thread.subject}`,
+    '',
+    forwardText(message.body),
+  ].join('\n')
 
 export const forwardDraft = (
   thread: Thread,
-  message: Message,
+  own: string,
   when: (time: number) => string,
-): { readonly draft: Draft; readonly fetching: Fetching } => ({
-  draft: {
-    ...emptyDraft(thread.account),
-    subject: /^fwd?:/i.test(thread.subject) ? thread.subject : `Fwd: ${thread.subject}`,
-    body: [
-      '',
-      '',
-      '---------- Forwarded message ----------',
-      `From: ${forwardedFrom(message)}`,
-      `Date: ${when(message.at)}`,
-      `Subject: ${thread.subject}`,
-      '',
-      forwardText(message.body),
-    ].join('\n'),
-  },
-  fetching: {
-    account: thread.account,
-    id: thread.id,
-    messageId: message.id,
-    attachments: message.attachments.filter((attachment) => attachment.part !== ''),
-  },
-})
+): { readonly draft: Draft; readonly fetching: Fetching } | null => {
+  const latest = thread.messages.at(-1)
+  if (!latest) return null
+  return {
+    draft: {
+      ...emptyDraft(thread.account),
+      subject: /^fwd?:/i.test(thread.subject) ? thread.subject : `Fwd: ${thread.subject}`,
+      body: ['', '', thread.messages.toReversed().map((message) => forwardedBlock(thread, message, own, when)).join('\n\n')].join('\n'),
+    },
+    fetching: {
+      account: thread.account,
+      id: thread.id,
+      messageId: latest.id,
+      attachments: latest.attachments.filter((attachment) => attachment.part !== ''),
+    },
+  }
+}
 
 export interface Toast {
   readonly text: string

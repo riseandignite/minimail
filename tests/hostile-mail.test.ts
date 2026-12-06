@@ -201,6 +201,35 @@ THREADS.push(
   ),
 )
 
+THREADS.push(
+  thread(
+    'blind',
+    { From: 'Lee <lee@x.example>', To: 'board@x.example', Cc: 'ceo@x.example', Subject: 'Numbers', 'Message-ID': '<b1@x.example>' },
+    part('text/plain', 'Before the meeting'),
+  ),
+)
+
+const followed = thread(
+  'followed',
+  { From: 'Maya <maya@x.example>', To: 'me@x.example', Cc: 'jo@x.example, sam@x.example', Subject: 'Trip', 'Message-ID': '<f1@x.example>' },
+  part('text/plain', 'Who is coming?'),
+)
+followed.messages.push({
+  id: 'followed-2',
+  labelIds: ['SENT'],
+  internalDate: '1700000200000',
+  payload: {
+    ...part('text/plain', 'Jo and Lee'),
+    headers: [
+      { name: 'From', value: 'me@x.example' },
+      { name: 'To', value: 'maya@x.example' },
+      { name: 'Cc', value: 'jo@x.example, lee@x.example' },
+      { name: 'Subject', value: 'Re: Trip' },
+    ],
+  },
+})
+THREADS.push(followed)
+
 const drafted = thread(
   'drafted',
   { From: 'Maya <maya@x.example>', Subject: 'Lunch plans', 'Message-ID': '<d0@x.example>' },
@@ -476,6 +505,13 @@ test('a reply to a group goes to everyone else on it, and to exactly the people 
   expect(headers).not.toContain('sam@x.example')
   await gmailbox.reply(ME, 'group', 'Only you', displayedReplyTarget(group))
   expect(headersOf(sent.at(-1)).toLowerCase()).not.toContain('\r\ncc:')
+})
+
+test('a reply copies no one when you were only Bcc, and copies whom you copied last after your own reply', () => {
+  expect(find('blind').replyTo).toBe('lee@x.example')
+  expect(find('blind').replyCc).toBeUndefined()
+  expect(find('followed').replyTo).toBe('maya@x.example')
+  expect(find('followed').replyCc).toBe('jo@x.example, lee@x.example')
 })
 
 test('a reply whose address cannot be read can go to an address typed in its place', async () => {

@@ -141,8 +141,9 @@ export const api = {
     const bytes = new Uint8Array(await response.arrayBuffer())
     let binary = ''
     for (let start = 0; start < bytes.length; start += 0x8000) binary += String.fromCharCode(...bytes.subarray(start, start + 0x8000))
+    const named = response.headers.get('X-Minimail-Name')
     return {
-      name: attachment.name,
+      name: named ? decodeURIComponent(named) : attachment.name,
       type: response.headers.get('X-Minimail-Type') ?? 'application/octet-stream',
       size: bytes.length,
       data: btoa(binary),

@@ -55,6 +55,7 @@ export interface DraftContent {
   readonly body: string
   readonly attachments: readonly Attachment[]
   readonly at: number
+  readonly partial?: boolean
 }
 
 export interface SavedDraft {

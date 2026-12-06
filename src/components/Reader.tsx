@@ -166,6 +166,30 @@ const fromThread = (thread: Thread): ReplyDraft =>
       }
     : { body: '', people: defaultPeople(thread), files: [], saved: null }
 
+const CLOCK_SLACK_MS = 5_000
+
+const samePeople = (a: Recipients, b: Recipients): boolean =>
+  a.to.trim().toLowerCase() === b.to.trim().toLowerCase() && a.cc.trim().toLowerCase() === b.cc.trim().toLowerCase()
+
+const EMPTY_REPLY: ReplyDraft = { body: '', people: { to: '', cc: '' }, files: [], saved: null }
+
+const startFrom = (thread: Thread, stored: ReplyDraft | undefined): ReplyDraft => {
+  if (thread.draft?.partial) return { ...EMPTY_REPLY, people: defaultPeople(thread) }
+  const since = (stored?.savedAt ?? stored?.at ?? 0) + CLOCK_SLACK_MS
+  const changedElsewhere =
+    stored?.saved !== null && stored?.saved !== undefined &&
+    (thread.draft ? thread.draft.at > since : thread.messages.some((message) => message.mine && message.at > since))
+  const chosen = stored && !changedElsewhere ? stored : fromThread(thread)
+  const writtenAt = chosen === stored ? stored.at : thread.draft?.at
+  const fresh = defaultPeople(thread)
+  const overtaken =
+    writtenAt !== undefined &&
+    (chosen.body.trim() !== '' || chosen.files.length > 0) &&
+    thread.messages.some((message) => !message.mine && message.at > writtenAt)
+  if (!overtaken || samePeople(chosen.people, fresh)) return chosen
+  return { ...chosen, people: fresh, review: true, note: 'New mail came in after you wrote this, so it now goes to the people on the latest message.' }
+}
+
 const replyFields = (thread: Thread, draft: Omit<ReplyDraft, 'saved'>): DraftFields => ({
   account: thread.account,
   threadId: thread.id,
@@ -196,26 +220,41 @@ const senderLine = (message: Message, accountLabel: string): string =>
 export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply, stored, onDraft, onUnsubscribed, onForward, onSnooze }: Props) => {
   const last = thread.messages[thread.messages.length - 1]
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(last ? [last.id] : []))
-  const [start] = useState(() => stored ?? fromThread(thread))
+  const [start] = useState(() => startFrom(thread, stored))
+  const fromGmail = start !== stored
+  const frozen = thread.draft?.partial === true
   const [reply, setReply] = useState(start.body)
-  const [files, setFiles] = useState<readonly OutgoingFile[]>(() => (stored ? start.files : []))
+  const [files, setFiles] = useState<readonly OutgoingFile[]>(() => (fromGmail ? [] : start.files))
+  const [loadingFiles, setLoadingFiles] = useState(() => fromGmail && start.files.length > 0)
   const [people, setPeople] = useState<Recipients>(start.people)
   const savedRef = useRef<SavedIn | null>(start.saved)
+  const savedAt = useRef(start.savedAt)
   const current = useRef<Omit<ReplyDraft, 'saved'>>({ body: reply, people, files })
   current.current = { body: reply, people, files }
   const reported = useRef(onDraft)
   reported.current = onDraft
   const report = () => {
-    const draft = { ...current.current, saved: savedRef.current }
+    const draft = { ...current.current, saved: savedRef.current, at: Date.now(), ...(savedAt.current ? { savedAt: savedAt.current } : {}) }
     reported.current(draft.body.trim() === '' && draft.files.length === 0 && !draft.saved ? null : draft)
   }
-  const saver = useDraftSaver(replyFields(thread, { body: reply, people, files }), { saved: start.saved, content: replyFields(thread, start) }, (saved) => {
-    savedRef.current = saved
-    report()
-  })
-  useEffect(report, [reply, people, files])
+  const saver = useDraftSaver(
+    replyFields(thread, { body: reply, people, files }),
+    { saved: start.saved, content: replyFields(thread, start) },
+    {
+      paused: loadingFiles || frozen,
+      onSaved: (saved) => {
+        savedRef.current = saved
+        savedAt.current = Date.now()
+        report()
+      },
+      onFailed: (error) => setNote(`Draft not saved: ${errorText(error)}`),
+    },
+  )
   useEffect(() => {
-    if (stored || !thread.draft) return
+    if (!frozen) report()
+  }, [reply, people, files])
+  useEffect(() => {
+    if (!fromGmail || !thread.draft || frozen) return
     const draft = thread.draft
     void (async () => {
       for (const attachment of draft.attachments.filter((each) => each.part !== '')) {
@@ -223,15 +262,18 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
           const file = await api.fetchAttachment(thread.account, thread.id, draft.messageId, attachment)
           setFiles((shown) => [...shown, file])
         } catch (error) {
-          setNote(`${attachment.name} could not be loaded: ${errorText(error)}`)
+          setNote(`${attachment.name} could not be loaded, so saving this draft will leave it out: ${errorText(error)}`)
         }
       }
+      setLoadingFiles(false)
     })()
   }, [])
   const [editingPeople, setEditingPeople] = useState(false)
   const [reviewRecipients, setReviewRecipients] = useState(start.review === true)
   const [busy, setBusy] = useState<'drafting' | 'sending' | null>(null)
-  const [note, setNote] = useState<string | null>(start.note ?? null)
+  const [note, setNote] = useState<string | null>(
+    frozen ? 'This thread has a draft too long to open here. Finish it in Gmail.' : start.note ?? null,
+  )
   const [summary, setSummary] = useState<Summary>({ status: 'idle' })
   const [unsubscribing, setUnsubscribing] = useState(false)
   const [unsubscribeProblem, setUnsubscribeProblem] = useState<string | null>(null)
@@ -270,8 +312,9 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
     setBusy(null)
   }
 
+  const blocked = reply.trim() === '' || people.to.trim() === '' || busy !== null || reviewRecipients || loadingFiles || frozen
   const send = () => {
-    if (reply.trim() === '' || people.to.trim() === '' || busy || reviewRecipients) return
+    if (blocked) return
     setNote(null)
     const saved = saver.handOff()
     savedRef.current = null
@@ -411,7 +454,7 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
               id="reply"
               value={reply}
               placeholder={firstName ? `Reply to ${firstName}` : 'Reply'}
-              disabled={busy !== null}
+              disabled={busy !== null || frozen}
               onChange={setReply}
               onKeyDown={(event) => {
                 if (!(event.metaKey || event.ctrlKey)) return
@@ -428,8 +471,8 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
             {signature !== '' && <Signature text={signature} />}
             <Files files={files} disabled={busy !== null} onChange={setFiles} />
             <div className="reply-actions">
-              <button type="submit" className="strong" disabled={reply.trim() === '' || people.to.trim() === '' || busy !== null || reviewRecipients}>
-                {busy === 'sending' ? 'Sending…' : 'Send'}
+              <button type="submit" className="strong" disabled={blocked}>
+                {loadingFiles ? 'Attaching…' : 'Send'}
               </button>
               <button type="button" onClick={() => void runDraft()} disabled={busy !== null}>
                 {busy === 'drafting' ? 'Drafting…' : 'Draft'}

@@ -65,11 +65,27 @@ test('a forward quotes the sender, keeps link addresses, and carries the attachm
       },
     ],
   }
-  const { draft, fetching } = forwardDraft(original, original.messages[0]!, () => 'Jan 1')
+  const { draft, fetching } = forwardDraft(original, 'me@x.example', () => 'Jan 1')!
   expect(draft.subject).toBe('Fwd: Invoice 0031')
   expect(draft.to).toBe('')
   expect(draft.files).toEqual([])
   expect(draft.body).toContain('From: Maya Chen <maya@x.example>\nDate: Jan 1\nSubject: Invoice 0031\n\nPay here <https://pay.example/0031> by Friday.')
   expect(fetching).toEqual({ account: 'a', id: 'T', messageId: 'm1', attachments: [{ part: '2', name: 'invoice.pdf', size: 10 }] })
-  expect(forwardDraft({ ...original, subject: 'Fwd: x' }, original.messages[0]!, () => '').draft.subject).toBe('Fwd: x')
+  expect(forwardDraft({ ...original, subject: 'Fwd: x' }, 'me@x.example', () => '')!.draft.subject).toBe('Fwd: x')
+  expect(forwardDraft({ ...original, messages: [] }, 'me@x.example', () => '')).toBeNull()
+})
+
+test('a forward carries the whole conversation, newest first, and the latest message\'s files', () => {
+  const message = (id: string, from: string, at: number) => ({ id, from, mine: false, at, body: `${id} text`, attachments: [{ part: '1', name: `${id}.pdf`, size: 1 }] })
+  const conversation: Thread = {
+    ...thread('T', false),
+    subject: 'Plans',
+    messages: [message('first', 'Ana', 1), { ...message('mine', 'You', 2), mine: true }, message('second', 'Bo', 3)],
+  }
+  const { draft, fetching } = forwardDraft(conversation, 'me@x.example', (time) => `day ${time}`)!
+  expect(draft.body).toContain('From: me@x.example\nDate: day 2')
+  expect(draft.body.indexOf('From: Bo')).toBeLessThan(draft.body.indexOf('From: Ana'))
+  expect(draft.body).toContain('Date: day 1\nSubject: Plans\n\nfirst text')
+  expect(fetching.messageId).toBe('second')
+  expect(fetching.attachments.map((file) => file.name)).toEqual(['second.pdf'])
 })
