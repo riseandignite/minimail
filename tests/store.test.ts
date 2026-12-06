@@ -65,10 +65,11 @@ test('a forward quotes the sender, keeps link addresses, and carries the attachm
       },
     ],
   }
-  const draft = forwardDraft(original, original.messages[0]!, () => 'Jan 1')
+  const { draft, fetching } = forwardDraft(original, original.messages[0]!, () => 'Jan 1')
   expect(draft.subject).toBe('Fwd: Invoice 0031')
   expect(draft.to).toBe('')
+  expect(draft.files).toEqual([])
   expect(draft.body).toContain('From: Maya Chen <maya@x.example>\nDate: Jan 1\nSubject: Invoice 0031\n\nPay here <https://pay.example/0031> by Friday.')
-  expect(draft.forward).toEqual({ account: 'a', id: 'T', messageId: 'm1', attachments: [{ part: '2', name: 'invoice.pdf', size: 10 }] })
-  expect(forwardDraft({ ...original, subject: 'Fwd: x' }, original.messages[0]!, () => '').subject).toBe('Fwd: x')
+  expect(fetching).toEqual({ account: 'a', id: 'T', messageId: 'm1', attachments: [{ part: '2', name: 'invoice.pdf', size: 10 }] })
+  expect(forwardDraft({ ...original, subject: 'Fwd: x' }, original.messages[0]!, () => '').draft.subject).toBe('Fwd: x')
 })

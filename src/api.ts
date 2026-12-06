@@ -1,6 +1,6 @@
 import { displayedReplyTarget } from '../shared/types'
-import type { Draft } from './store'
-import type { AccountRemoval, AppState, Attachment, OpenIn, OutgoingFile, Thread, ThreadAction, ThreadList, Unsubscribe, Unsubscribed, View } from '../shared/types'
+import type { DraftFields } from './drafts'
+import type { AccountRemoval, AppState, Attachment, OpenIn, OutgoingFile, SavedDraft, Thread, ThreadAction, ThreadList, Unsubscribe, Unsubscribed, View } from '../shared/types'
 
 export interface Recipients {
   readonly to: string
@@ -95,7 +95,7 @@ export const api = {
     call<ThreadList>(`/api/threads?${new URLSearchParams({ view, account, q: query })}`),
   act: (account: string, id: string, action: ThreadAction) =>
     send<{ ok: true }>('/api/threads/act', { account, id, action }),
-  send: (mail: Draft) =>
+  send: (mail: DraftFields, draftId?: string) =>
     send<{ ok: true }>('/api/send', {
       account: mail.account,
       to: mail.to.trim(),
@@ -104,18 +104,9 @@ export const api = {
       subject: mail.subject.trim(),
       body: mail.body,
       files: mail.files,
-      ...(mail.forward
-        ? {
-            forward: {
-              account: mail.forward.account,
-              id: mail.forward.id,
-              messageId: mail.forward.messageId,
-              parts: mail.forward.attachments.map((attachment) => attachment.part),
-            },
-          }
-        : {}),
+      ...(draftId ? { draftId } : {}),
     }),
-  reply: (thread: Thread, body: string, files: readonly OutgoingFile[], people: Recipients) =>
+  reply: (thread: Thread, body: string, files: readonly OutgoingFile[], people: Recipients, draftId?: string) =>
     send<Thread>('/api/reply', {
       account: thread.account,
       id: thread.id,
@@ -123,8 +114,38 @@ export const api = {
       files,
       to: people.to.trim(),
       cc: people.cc.trim(),
+      ...(draftId ? { draftId } : {}),
       ...displayedReplyTarget(thread),
     }),
+  saveDraft: (draft: DraftFields, draftId?: string) =>
+    send<SavedDraft>('/api/drafts', {
+      account: draft.account,
+      ...(draft.threadId ? { threadId: draft.threadId } : {}),
+      ...(draftId ? { draftId } : {}),
+      to: draft.to,
+      cc: draft.cc,
+      bcc: draft.bcc,
+      subject: draft.subject,
+      body: draft.body,
+      files: draft.files,
+    }),
+  deleteDraft: (account: string, draftId: string) => send<{ ok: true }>('/api/drafts/delete', { account, draftId }),
+  fetchAttachment: async (account: string, id: string, message: string, attachment: Attachment): Promise<OutgoingFile> => {
+    const response = await fetch(`/api/attachment?${new URLSearchParams({ account, id, message, part: attachment.part })}`, withKey())
+    if (!response.ok) {
+      const data = (await response.json().catch(() => ({}))) as { error?: string }
+      throw new Error(data.error ?? `The server said ${response.status}.`)
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    let binary = ''
+    for (let start = 0; start < bytes.length; start += 0x8000) binary += String.fromCharCode(...bytes.subarray(start, start + 0x8000))
+    return {
+      name: attachment.name,
+      type: response.headers.get('X-Minimail-Type') ?? 'application/octet-stream',
+      size: bytes.length,
+      data: btoa(binary),
+    }
+  },
   unsubscribe: (thread: Thread, how: Unsubscribe) =>
     send<Unsubscribed>('/api/unsubscribe', { account: thread.account, id: thread.id, via: how.via, to: how.to }),
   summary: (account: string, id: string) => send<{ text: string }>('/api/ai/summary', { account, id }),

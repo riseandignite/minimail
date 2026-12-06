@@ -1,4 +1,4 @@
-export type View = 'inbox' | 'spam' | 'sent'
+export type View = 'inbox' | 'spam' | 'sent' | 'drafts'
 
 export interface Account {
   readonly id: string
@@ -38,6 +38,22 @@ export interface Attachment {
   readonly size: number
 }
 
+export interface DraftContent {
+  readonly id?: string
+  readonly messageId: string
+  readonly to: string
+  readonly cc: string
+  readonly bcc: string
+  readonly subject: string
+  readonly body: string
+  readonly attachments: readonly Attachment[]
+  readonly at: number
+}
+
+export interface SavedDraft {
+  readonly id: string
+}
+
 export interface Unsubscribe {
   readonly via: 'post' | 'mail' | 'web'
   readonly to: string
@@ -59,6 +75,7 @@ export interface Thread {
   readonly inInbox: boolean
   readonly inSpam: boolean
   readonly tag?: string
+  readonly draft?: DraftContent
   readonly unsubscribe?: Unsubscribe
   readonly originalPass?: string
   readonly logoPass?: string

@@ -1,4 +1,4 @@
-import type { Attachment, Message, Thread, ThreadAction, ThreadList, Unsubscribe, View } from '../shared/types'
+import type { Attachment, DraftContent, Message, Thread, ThreadAction, ThreadList, Unsubscribe, View } from '../shared/types'
 import { accountRow, aiRow, db } from './db'
 import { MailLimit, LIMITED_BODY } from './mailLimits'
 import { logoDomain } from './logos'
@@ -59,10 +59,13 @@ interface StoredMessage extends Message {
   readonly unsubscribe?: StoredUnsubscribe | null
 }
 
+type StoredDraft = Omit<DraftContent, 'id'>
+
 interface StoredThread {
   readonly id: string
   readonly subject: string
   readonly messages: readonly StoredMessage[]
+  readonly draft?: StoredDraft | null
 }
 
 const header = (part: GmailPart | undefined, name: string): string =>
@@ -293,10 +296,28 @@ const listUnsubscribe = (payload: GmailPart): StoredUnsubscribe | null => {
   return parseUnsubscribe(targets[0] as string, oneClick[0] ?? '')
 }
 
+const headerText = (payload: GmailPart, name: string): string => displayText(decodeHeader(headers(payload, name).join(', ')), 20_000)
+
+const storedDraft = (message: GmailMessage, isReply: boolean, budget: PartBudget): StoredDraft => {
+  const payload = message.payload ?? {}
+  const { body, attachments } = readMessage(payload, isReply, budget)
+  return {
+    messageId: message.id,
+    to: headerText(payload, 'To'),
+    cc: headerText(payload, 'Cc'),
+    bcc: headerText(payload, 'Bcc'),
+    subject: headerText(payload, 'Subject'),
+    body,
+    attachments,
+    at: Number(message.internalDate ?? 0),
+  }
+}
+
 const toStored = (raw: GmailThread): StoredThread => {
   if ((raw.messages?.length ?? 0) > 256) return limitedThread(raw.id)
   const budget: PartBudget = { parts: 0, bytes: 4_000_000 }
   const delivered = (raw.messages ?? []).filter((message) => !message.labelIds?.includes('DRAFT'))
+  const latestDraft = (raw.messages ?? []).findLast((message) => message.labelIds?.includes('DRAFT'))
   const messages = delivered.map((message, index): StoredMessage => {
     const payload = message.payload ?? {}
     const fromHeaders = headers(payload, 'From')
@@ -321,8 +342,9 @@ const toStored = (raw: GmailThread): StoredThread => {
       unsubscribe: mine ? null : listUnsubscribe(payload),
     }
   })
-  const subject = displayText(decodeHeader(header(delivered[0]?.payload, 'Subject'))) || 'No subject'
-  return { id: raw.id, subject, messages }
+  const subject = displayText(decodeHeader(header((delivered[0] ?? latestDraft)?.payload, 'Subject'))) || 'No subject'
+  const draft = latestDraft ? storedDraft(latestDraft, delivered.length > 0, budget) : null
+  return { id: raw.id, subject, messages, draft }
 }
 
 const replyTarget = (stored: StoredThread): StoredMessage | undefined => {
@@ -364,6 +386,31 @@ const withLogo = (address: string, authentication: Message['authentication']): {
   return logo ? { logo } : {}
 }
 
+const draftIds = new Map<string, string>()
+const draftsLearned = new Map<string, number>()
+const draftKey = (account: string, messageId: string): string => JSON.stringify([account, messageId])
+
+const learnDraftIds = async (account: string): Promise<void> => {
+  draftsLearned.set(account, Date.now())
+  const listing = await gmail<{ drafts?: { id: string; message?: { id?: string } }[] }>(
+    account,
+    '/drafts?maxResults=500&fields=drafts(id,message/id)',
+  )
+  for (const draft of listing.drafts ?? []) if (draft.message?.id) draftIds.set(draftKey(account, draft.message.id), draft.id)
+}
+
+const withDraftIds = async (account: string, stored: readonly StoredThread[]): Promise<void> => {
+  const unknown = stored.some((thread) => thread.draft && !draftIds.has(draftKey(account, thread.draft.messageId)))
+  if (unknown && Date.now() - (draftsLearned.get(account) ?? 0) > 60_000) await learnDraftIds(account).catch(() => undefined)
+}
+
+const draftIdOf = (account: string, draft: StoredDraft): string | undefined => draftIds.get(draftKey(account, draft.messageId))
+
+const draftWho = (draft: StoredDraft): string => {
+  const first = parseAddresses(draft.to)[0]
+  return first ? first.name || first.email : 'No recipient'
+}
+
 const toThread = (account: string, stored: StoredThread): Thread => {
   const has = (label: string): boolean => stored.messages.some((message) => message.labels.includes(label))
   const other = stored.messages.findLast((message) => !message.mine)
@@ -380,13 +427,14 @@ const toThread = (account: string, stored: StoredThread): Thread => {
     id: stored.id,
     account,
     subject: stored.subject,
-    who: other?.from ?? (parseAddresses(stored.messages[0]?.to ?? '')[0]?.name || 'You'),
+    who: other?.from ?? (stored.messages.length === 0 && stored.draft ? draftWho(stored.draft) : parseAddresses(stored.messages[0]?.to ?? '')[0]?.name || 'You'),
     ...(target ? { replyTo, replyMessageId: target.id } : {}),
     ...(replyCc ? { replyCc } : {}),
     unread: has('UNREAD'),
     inInbox: has('INBOX'),
     inSpam: has('SPAM') && !has('INBOX'),
     ...(tag ? { tag } : {}),
+    ...(stored.draft ? { draft: { ...stored.draft, ...withId(draftIdOf(account, stored.draft)) } } : {}),
     ...(unsubscribe ? { unsubscribe: unsubscribe.shown } : {}),
     messages: stored.messages.map(({ id, from, fromEmail, authentication, partial, html, labels, mine, at, body, attachments }) => ({
       id,
@@ -415,8 +463,10 @@ const cached = (account: string, id: string): { historyId: string; thread: Store
   return row ? { historyId: row.history_id, thread: JSON.parse(row.json) as StoredThread } : null
 }
 
+const withId = (id: string | undefined): { id?: string } => (id ? { id } : {})
+
 const savedBeforeListHeaders = (thread: StoredThread): boolean =>
-  thread.messages.some((message) => message.cc === undefined || (!message.mine && message.unsubscribe === undefined))
+  thread.draft === undefined || thread.messages.some((message) => message.cc === undefined || (!message.mine && message.unsubscribe === undefined))
 
 const rereading = new Set<string>()
 const rereadQueues = new Map<string, Promise<void>>()
@@ -501,7 +551,7 @@ const mapLimit = async <T, R>(items: readonly T[], limit: number, task: (item: T
   return results
 }
 
-const LABEL: Readonly<Record<View, string>> = { inbox: 'INBOX', spam: 'SPAM', sent: 'SENT' }
+const LABEL: Readonly<Record<View, string>> = { inbox: 'INBOX', spam: 'SPAM', sent: 'SENT', drafts: 'DRAFT' }
 
 const CHANGES: Readonly<Record<ThreadAction, { addLabelIds: string[]; removeLabelIds: string[] }>> = {
   archive: { addLabelIds: [], removeLabelIds: ['INBOX'] },
@@ -512,6 +562,9 @@ const CHANGES: Readonly<Record<ThreadAction, { addLabelIds: string[]; removeLabe
 }
 
 const fromHeader = (account: string): string => accountRow(account)?.email ?? account
+
+const onlyAddresses = (raw: string): string =>
+  parseAddresses(raw).flatMap((address) => (address.email ? [address.email] : [])).join(', ')
 
 const deliver = async (account: string, mail: Outgoing, threadId?: string): Promise<void> => {
   const thread = threadId ? { threadId } : {}
@@ -565,19 +618,16 @@ export const gmailbox: Mailbox = {
       gmail<{ threads?: { id: string; historyId: string }[] }>(account, `/threads?${params}`),
       gmail<{ threadsUnread?: number }>(account, '/labels/INBOX'),
     ])
-    const read = await mapLimit(listing.threads ?? [], 8, (item) =>
-      load(account, item.id, item.historyId).then(
-        (thread) => toThread(account, thread),
-        () => null,
-      ),
-    )
+    const read = await mapLimit(listing.threads ?? [], 8, (item) => load(account, item.id, item.historyId).catch(() => null))
     const found = read.filter((thread) => thread !== null)
     const lost = read.length - found.length
     const seen = new Set(found.map((thread) => thread.id))
     const candidates = query !== '' && isPlainQuery(query) ? searchCache(account, query).filter((thread) => !seen.has(thread.id)) : []
     const checked = await mapLimit(candidates, 8, (thread) => current(account, thread.id).catch(() => null))
-    const local = checked.flatMap((thread) => (thread && !trashed(thread) ? [toThread(account, thread)] : []))
-    const threads = [...found, ...local]
+    const local = checked.flatMap((thread) => (thread && !trashed(thread) ? [thread] : []))
+    const stored = [...found, ...local]
+    await withDraftIds(account, stored)
+    const threads = stored.map((thread) => toThread(account, thread))
     return {
       threads,
       unread: inbox.threadsUnread ?? 0,
@@ -587,7 +637,9 @@ export const gmailbox: Mailbox = {
 
   async thread(account, id) {
     const found = await current(account, id)
-    return found ? toThread(account, found) : null
+    if (!found) return null
+    await withDraftIds(account, [found])
+    return toThread(account, found)
   },
 
   async original(account, id, messageId) {
@@ -684,6 +736,60 @@ export const gmailbox: Mailbox = {
       await deliver(account, { from: fromHeader(account), to: target.to, subject: target.subject, body: target.body })
     } else throw new Error(`Unsubscribe on ${new URL(target.url).hostname} in your browser.`)
     return shown
+  },
+
+  async saveDraft(account, draft) {
+    const reply = draft.threadId ? await load(account, draft.threadId) : null
+    const target = reply ? replyTarget(reply) : undefined
+    let id = draft.id
+    if (!id && reply?.draft) {
+      if (!draftIdOf(account, reply.draft)) await learnDraftIds(account)
+      id = draftIdOf(account, reply.draft)
+    }
+    const mail = (to: string, cc: string, bcc: string): Uint8Array =>
+      buildMessage({
+        from: fromHeader(account),
+        to,
+        cc,
+        bcc,
+        subject: reply ? (/^re:/i.test(reply.subject) ? reply.subject : `Re: ${reply.subject}`) : draft.subject,
+        body: draft.body,
+        ...(target ? { inReplyTo: messageIds(target.rfcId), references: messageIds(`${target.references} ${target.rfcId}`) } : {}),
+        files: draft.files,
+      })
+    const write = (existing: string | undefined, message: Uint8Array) =>
+      gmailUpload<{ id: string; message?: { id?: string } }>(
+        account,
+        existing ? `/drafts/${encodeURIComponent(existing)}` : '/drafts',
+        { ...withId(existing), message: draft.threadId ? { threadId: draft.threadId } : {} },
+        message,
+        existing ? 'PUT' : 'POST',
+      )
+    const attempt = async (message: Uint8Array) => {
+      try {
+        return await write(id, message)
+      } catch (error) {
+        if (id && error instanceof GmailError && error.status === 404) return write(undefined, message)
+        throw error
+      }
+    }
+    let saved: { id: string; message?: { id?: string } }
+    try {
+      saved = await attempt(mail(draft.to, draft.cc, draft.bcc))
+    } catch (error) {
+      if (!(error instanceof GmailError) || error.status !== 400) throw error
+      saved = await attempt(mail(onlyAddresses(draft.to), onlyAddresses(draft.cc), onlyAddresses(draft.bcc)))
+    }
+    if (saved.message?.id) draftIds.set(draftKey(account, saved.message.id), saved.id)
+    return { id: saved.id }
+  },
+
+  async deleteDraft(account, id) {
+    try {
+      await gmail(account, `/drafts/${encodeURIComponent(id)}`, { method: 'DELETE' })
+    } catch (error) {
+      if (!(error instanceof GmailError) || error.status !== 404) throw error
+    }
   },
 
   ownerName(account) {

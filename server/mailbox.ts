@@ -1,5 +1,5 @@
 import { displayedReplyTarget, type ReplyTarget } from '../shared/types'
-import type { Thread, ThreadAction, ThreadList, Unsubscribe, View } from '../shared/types'
+import type { SavedDraft, Thread, ThreadAction, ThreadList, Unsubscribe, View } from '../shared/types'
 
 export interface NewMail {
   readonly to: string
@@ -14,6 +14,17 @@ export interface FileToSend {
   readonly name: string
   readonly type: string
   readonly data: Uint8Array
+}
+
+export interface DraftToSave {
+  readonly id?: string
+  readonly threadId?: string
+  readonly to: string
+  readonly cc: string
+  readonly bcc: string
+  readonly subject: string
+  readonly body: string
+  readonly files: readonly FileToSend[]
 }
 
 export interface Recipients {
@@ -54,5 +65,7 @@ export interface Mailbox {
   send(account: string, mail: NewMail): Promise<void>
   reply(account: string, id: string, body: string, expected: ReplyTarget, files?: readonly FileToSend[], people?: Recipients): Promise<Thread>
   unsubscribe(account: string, id: string, expected: Unsubscribe): Promise<Unsubscribe>
+  saveDraft(account: string, draft: DraftToSave): Promise<SavedDraft>
+  deleteDraft(account: string, id: string): Promise<void>
   ownerName(account: string): string | null
 }

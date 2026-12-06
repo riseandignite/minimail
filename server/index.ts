@@ -187,30 +187,25 @@ const MAIL_ID = /^[A-Za-z0-9_-]{1,64}$/
 
 const MAX_FILES = 50
 
-const forwardedFiles = async (fields: Record<string, unknown>): Promise<FileToSend[]> => {
-  if (fields.forward === undefined) return []
-  const forward = (typeof fields.forward === 'object' && fields.forward !== null ? fields.forward : {}) as Record<string, unknown>
-  const account = knownAccount(text(forward, 'account'))
-  const id = threadId(forward)
-  const message = text(forward, 'messageId')
-  if (!MAIL_ID.test(message)) throw new Refusal('Unknown message.', 400)
-  const parts = forward.parts
-  if (!Array.isArray(parts) || parts.length > MAX_FILES || !parts.every((part) => typeof part === 'string' && PART_ID.test(part))) {
-    throw new Refusal('Unknown attachment.', 400)
-  }
-  const files: FileToSend[] = []
-  for (const part of parts as string[]) {
-    const file = await mailbox.attachment(account, id, message, part)
-    if (!file) throw new Refusal('A forwarded attachment could not be found.', 404)
-    files.push({ name: file.name, type: mediaType(file.type ?? ''), data: file.data })
-  }
-  return files
+const DRAFT_ID = /^[A-Za-z0-9_-]{1,200}$/
+
+const draftId = (fields: Record<string, unknown>): string | undefined => {
+  if (fields.draftId === undefined) return undefined
+  const id = text(fields, 'draftId')
+  if (!DRAFT_ID.test(id)) throw new Refusal('Unknown draft.', 400)
+  return id
 }
 
-const allFiles = async (fields: Record<string, unknown>): Promise<FileToSend[]> => {
-  const files = [...outgoingFiles(fields), ...(await forwardedFiles(fields))]
-  if (files.reduce((sum, file) => sum + file.data.length, 0) > MAX_SEND_BYTES) throw new Refusal('Files can add up to 25 MB at most.', 413)
-  return files
+const dropDraft = async (account: string, id: string | undefined): Promise<void> => {
+  if (id) await mailbox.deleteDraft(account, id).catch(() => undefined)
+}
+
+const MAX_DRAFT_FIELD = 20_000
+
+const draftField = (fields: Record<string, unknown>, name: string): string => {
+  const value = fields[name] === undefined ? '' : text(fields, name)
+  if (value.length > MAX_DRAFT_FIELD) throw new Refusal('That draft is too long to save.', 413)
+  return value
 }
 
 const outgoingFiles = (fields: Record<string, unknown>): FileToSend[] => {
@@ -364,11 +359,11 @@ const tagInBackground = (threads: readonly Thread[]): void => {
   }
 }
 
-const VIEWS: readonly View[] = ['inbox', 'spam', 'sent']
+const VIEWS: readonly View[] = ['inbox', 'spam', 'sent', 'drafts']
 const ACTIONS: readonly ThreadAction[] = ['archive', 'spam', 'inbox', 'read', 'unread']
 const UNSUBSCRIBE_VIA: readonly Unsubscribe['via'][] = ['post', 'mail', 'web']
 
-const lastAt = (thread: Thread): number => thread.messages[thread.messages.length - 1]?.at ?? 0
+const lastAt = (thread: Thread): number => thread.messages.at(-1)?.at ?? thread.draft?.at ?? 0
 
 const state = async (): Promise<AppState> => {
   let googleReady = false
@@ -500,6 +495,7 @@ const listen = (hostname: string, port: number) => Bun.serve({
         return new Response(file.data as Uint8Array<ArrayBuffer>, {
           headers: {
             'Content-Type': 'application/octet-stream',
+            'X-Minimail-Type': mediaType(file.type ?? ''),
             'Content-Disposition': downloadAs(file.name),
             'Content-Security-Policy': "sandbox; default-src 'none'",
             'X-Content-Type-Options': 'nosniff',
@@ -547,8 +543,9 @@ const listen = (hostname: string, port: number) => Bun.serve({
           bcc: addressField(fields, 'bcc', 'Bcc'),
           subject: text(fields, 'subject'),
           body: signed(account, text(fields, 'body')),
-          files: await allFiles(fields),
+          files: outgoingFiles(fields),
         })
+        await dropDraft(account, draftId(fields))
         return json({ ok: true })
       }),
     },
@@ -565,7 +562,42 @@ const listen = (hostname: string, port: number) => Bun.serve({
           outgoingFiles(fields),
           replyPeople(fields),
         )
-        return json(forPage(thread))
+        const drafted = draftId(fields)
+        if (!drafted) return json(forPage(thread))
+        await dropDraft(account, drafted)
+        return json(forPage((await mailbox.thread(account, thread.id)) ?? thread))
+      }),
+    },
+
+    '/api/drafts': {
+      POST: api(async (request) => {
+        const fields = await body(request)
+        const account = knownAccount(text(fields, 'account'))
+        const thread = fields.threadId === undefined ? undefined : text(fields, 'threadId')
+        if (thread !== undefined && !MAIL_ID.test(thread)) throw new Refusal('Unknown thread.', 400)
+        const id = draftId(fields)
+        const saved = await mailbox.saveDraft(account, {
+          ...(id ? { id } : {}),
+          ...(thread ? { threadId: thread } : {}),
+          to: draftField(fields, 'to'),
+          cc: draftField(fields, 'cc'),
+          bcc: draftField(fields, 'bcc'),
+          subject: draftField(fields, 'subject').replace(/[\r\n]+/g, ' '),
+          body: text(fields, 'body'),
+          files: outgoingFiles(fields),
+        })
+        return json(saved)
+      }),
+    },
+
+    '/api/drafts/delete': {
+      POST: api(async (request) => {
+        const fields = await body(request)
+        const account = knownAccount(text(fields, 'account'))
+        const id = draftId(fields)
+        if (!id) throw new Refusal('Unknown draft.', 400)
+        await mailbox.deleteDraft(account, id)
+        return json({ ok: true })
       }),
     },
 

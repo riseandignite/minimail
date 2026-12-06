@@ -9,10 +9,11 @@ interface Props {
   readonly cursor: number
   readonly accountLabels: ReadonlyMap<string, string> | null
   readonly onOpen: (thread: Thread) => void
+  readonly drafts: boolean
   readonly onToggleRead: (thread: Thread) => void
 }
 
-export const ThreadList = ({ threads, cursor, accountLabels, onOpen, onToggleRead }: Props) => {
+export const ThreadList = ({ threads, cursor, accountLabels, onOpen, drafts, onToggleRead }: Props) => {
   const current = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
@@ -24,6 +25,8 @@ export const ThreadList = ({ threads, cursor, accountLabels, onOpen, onToggleRea
       {threads.map((thread, index) => {
         const last = thread.messages[thread.messages.length - 1]
         const sender = thread.messages.findLast((message) => !message.mine)
+        const shown = drafts && thread.draft ? { body: thread.draft.body, at: thread.draft.at } : { body: last?.body ?? '', at: last?.at ?? 0 }
+        const tag = thread.draft && !drafts ? 'Draft' : thread.tag && thread.tag !== CONVERSATION ? thread.tag : ''
         return (
           <li key={`${thread.account}:${thread.id}`}>
             <button
@@ -40,11 +43,11 @@ export const ThreadList = ({ threads, cursor, accountLabels, onOpen, onToggleRea
               </span>
               <span className="line">
                 <span className="subject">{thread.subject}</span>
-                <span className="snippet">{snippet(last?.body ?? '')}</span>
+                <span className="snippet">{snippet(shown.body)}</span>
               </span>
-              <span className="tag">{thread.tag && thread.tag !== CONVERSATION ? thread.tag : ''}</span>
+              <span className={tag === 'Draft' ? 'tag draft' : 'tag'}>{tag}</span>
               {accountLabels && <span className="account">{accountLabels.get(thread.account) ?? ''}</span>}
-              <span className="when">{formatShort(last?.at ?? 0)}</span>
+              <span className="when">{formatShort(shown.at)}</span>
             </button>
             <button
               type="button"

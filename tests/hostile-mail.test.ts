@@ -201,9 +201,34 @@ THREADS.push(
   ),
 )
 
+const drafted = thread(
+  'drafted',
+  { From: 'Maya <maya@x.example>', Subject: 'Lunch plans', 'Message-ID': '<d0@x.example>' },
+  part('text/plain', 'Where shall we go?'),
+)
+drafted.messages.push({
+  id: 'drafted-draft',
+  labelIds: ['DRAFT'],
+  internalDate: '1700000100000',
+  payload: {
+    ...part('text/plain', 'Half written'),
+    headers: [
+      { name: 'To', value: 'Maya <maya@x.example>' },
+      { name: 'Cc', value: 'jo@x.example' },
+      { name: 'Subject', value: 'Re: Lunch plans' },
+      { name: 'Content-Type', value: 'text/plain; charset=utf-8' },
+    ],
+  },
+})
+const lonely = thread('lonely', { Subject: 'Ideas' }, part('text/plain', 'First thoughts'))
+lonely.messages[0]!.labelIds = ['DRAFT']
+lonely.messages[0]!.payload.headers.push({ name: 'To', value: 'Sam Lee <sam@x.example>' })
+THREADS.push(drafted, lonely)
+
 const modified: string[] = []
 const sent: { raw: string }[] = []
-const uploaded: { path: string; metadata: object; message: string }[] = []
+const uploaded: { path: string; metadata: object; message: string; method?: string }[] = []
+const deletedDrafts: string[] = []
 const fetched: string[] = []
 
 class GmailError extends Error {
@@ -212,14 +237,24 @@ class GmailError extends Error {
 
 mock.module('../server/google', () => ({
   GmailError,
-  gmailUpload: async (_account: string, path: string, metadata: object, message: Uint8Array) => {
-    uploaded.push({ path, metadata, message: Buffer.from(message).toString() })
-    return {}
+  gmailUpload: async (_account: string, path: string, metadata: object, message: Uint8Array, method?: string) => {
+    const text = Buffer.from(message).toString()
+    if (path.startsWith('/drafts') && text.includes('not-an-address')) throw new GmailError(400, 'Gmail said 400: Invalid To header')
+    if (path === '/drafts/gone') throw new GmailError(404, 'Gmail said 404')
+    uploaded.push({ path, metadata, message: text, method })
+    return path.startsWith('/drafts') ? { id: path === '/drafts' ? 'd-new' : path.slice('/drafts/'.length), message: { id: `m-${uploaded.length}` } } : {}
   },
   gmail: async (_account: string, path: string, init: { body?: string } = {}) => {
     if (path.startsWith('/threads?') && path.includes('q=')) return { threads: [] }
     if (path.startsWith('/threads?')) return { threads: THREADS.map(({ id, historyId }) => ({ id, historyId })) }
     if (path.startsWith('/labels/')) return { threadsUnread: 0 }
+    if (path.startsWith('/drafts?')) return { drafts: [{ id: 'd1', message: { id: 'drafted-draft' } }, { id: 'd2', message: { id: 'lonely-1' } }] }
+    if (path.startsWith('/drafts/')) {
+      if ((init as { method?: string }).method !== 'DELETE') throw new Error(`Unexpected ${path}`)
+      if (path === '/drafts/gone') throw new GmailError(404, 'Gmail said 404')
+      deletedDrafts.push(path)
+      return undefined
+    }
     if (path.startsWith('/messages/') && path.endsWith('/modify')) {
       modified.push(path)
       return {}
@@ -435,6 +470,53 @@ test('a reply to a group goes to everyone else on it, and to exactly the people 
 test('a reply whose address cannot be read can go to an address typed in its place', async () => {
   await gmailbox.reply(ME, 'odd-from', 'hi', displayedReplyTarget(find('odd-from')), [], { to: 'right@bank.example', cc: '' })
   expect(headersOf(sent.at(-1))).toContain('\r\nTo: right@bank.example\r\n')
+})
+
+test('a draft in a thread is shown beside it, never as a message, with its Gmail draft id', () => {
+  const thread = find('drafted')
+  expect(thread.messages.map((message) => message.id)).toEqual(['drafted-1'])
+  expect(thread.draft).toMatchObject({
+    id: 'd1',
+    messageId: 'drafted-draft',
+    to: 'Maya <maya@x.example>',
+    cc: 'jo@x.example',
+    body: 'Half written',
+  })
+  expect(thread.replyTo).toBe('maya@x.example')
+  const alone = find('lonely')
+  expect(alone.messages).toEqual([])
+  expect(alone.subject).toBe('Ideas')
+  expect(alone.who).toBe('Sam Lee')
+  expect(alone.draft?.id).toBe('d2')
+})
+
+test('saving a reply draft updates the thread\'s draft and threads it like a reply', async () => {
+  expect(await gmailbox.saveDraft(ME, { threadId: 'drafted', to: 'maya@x.example', cc: '', bcc: '', subject: 'ignored', body: 'Thai?', files: [] })).toEqual({ id: 'd1' })
+  const saved = uploaded.at(-1)!
+  expect(saved).toMatchObject({ path: '/drafts/d1', method: 'PUT', metadata: { id: 'd1', message: { threadId: 'drafted' } } })
+  expect(saved.message).toContain('\r\nSubject: Re: Lunch plans\r\n')
+  expect(saved.message).toContain('\r\nIn-Reply-To: <d0@x.example>\r\n')
+})
+
+test('a new draft is created once, and half-typed addresses never stop it being saved', async () => {
+  expect(await gmailbox.saveDraft(ME, { to: 'maya@x.example, not-an-address', cc: '', bcc: '', subject: 'Plan', body: 'Draft', files: [] })).toEqual({ id: 'd-new' })
+  const saved = uploaded.at(-1)!
+  expect(saved).toMatchObject({ path: '/drafts', method: 'POST', metadata: { message: {} } })
+  expect(saved.message).toContain('\r\nTo: maya@x.example\r\n')
+  expect(await gmailbox.saveDraft(ME, { id: 'gone', to: 'a@x.example', cc: '', bcc: '', subject: 'Again', body: 'Draft', files: [] })).toEqual({ id: 'd-new' })
+  expect(uploaded.at(-1)).toMatchObject({ path: '/drafts', method: 'POST' })
+})
+
+test('a draft cannot add headers through what was typed in it', async () => {
+  await gmailbox.saveDraft(ME, { to: 'maya@x.example\r\nBcc: evil@x.example', cc: '', bcc: '', subject: 'Hi\r\nX-Evil: 1', body: 'Draft', files: [] })
+  const lines = uploaded.at(-1)!.message.split('\r\n\r\n')[0]!.split('\r\n')
+  expect(lines.filter((line) => /^(bcc|x-evil):/i.test(line))).toEqual([])
+})
+
+test('deleting a draft that is already gone is not an error', async () => {
+  await gmailbox.deleteDraft(ME, 'd2')
+  await gmailbox.deleteDraft(ME, 'gone')
+  expect(deletedDrafts).toEqual(['/drafts/d2'])
 })
 
 test('a changed source message or recipient list requires renewed review', async () => {
@@ -669,14 +751,14 @@ test('the list shows the name alone; an open thread shows the address and the wa
   const sender = first('spoof')
   const noop = () => {}
   const row = renderToStaticMarkup(createElement(ThreadList, {
-    threads: [thread, find('page')], cursor: 0, accountLabels: null, onOpen: noop, onToggleRead: noop,
+    threads: [thread, find('page')], cursor: 0, accountLabels: null, onOpen: noop, drafts: false, onToggleRead: noop,
   }))
   expect(row.match(/<span class="who">(.*?)<\/span>/)?.[1]).toBe('Alice &lt;alice@bank.example&gt;')
   expect(row.match(/<img/g)).toHaveLength(1)
   expect(row).toContain('src="/api/logo/shop.example"')
   const read = (messages: typeof thread.messages): string => renderToStaticMarkup(createElement(Reader, {
     thread: { ...thread, messages }, accountLabel: 'Me', signature: '',
-    header: { current: 'inbox', unread: 0, onView: noop }, onAct: noop, onReply: async () => {}, onUnsubscribed: noop, onForward: noop,
+    header: { current: 'inbox', unread: 0, onView: noop }, onAct: noop, onReply: async () => {}, onUnsubscribed: noop, onForward: noop, onDraft: noop,
   }))
   expect(read([sender, first('honest')]).match(/class="msg folded"[^>]*>(.*?)<\/button>/s)?.[1]).toContain('(not verified)')
   const shown = read([first('honest'), sender])
@@ -736,7 +818,7 @@ test('unsubscribe is offered only by senders Gmail confirmed, and shows where it
   const noop = () => {}
   const page = renderToStaticMarkup(createElement(Reader, {
     thread: find('newsletter'), accountLabel: 'Me', signature: '',
-    header: { current: 'inbox', unread: 0, onView: noop }, onAct: noop, onReply: async () => {}, onUnsubscribed: noop, onForward: noop,
+    header: { current: 'inbox', unread: 0, onView: noop }, onAct: noop, onReply: async () => {}, onUnsubscribed: noop, onForward: noop, onDraft: noop,
   }))
   expect(page).toContain('title="Tells news.example to stop sending you this, then archives it.">Unsubscribe</button>')
   expect(page).not.toContain('secret-token')

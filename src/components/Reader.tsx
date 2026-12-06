@@ -1,7 +1,8 @@
-import { useState } from 'react'
-import { disguisedHost, segments, type Segment } from '../../shared/links'
+import { useEffect, useRef, useState } from 'react'
+import { disguisedHost, forwardText, segments, type Segment } from '../../shared/links'
 import type { Attachment, Message, OutgoingFile, Thread, ThreadAction, Unsubscribe, Unsubscribed } from '../../shared/types'
 import { api, ChangedReply, errorText, type Recipients } from '../api'
+import { useDraftSaver, type DraftFields, type ReplyDraft, type SavedIn } from '../drafts'
 import { formatFull, formatSize, snippet } from '../format'
 import { Avatar, NOT_VERIFIED, unverified } from './Sender'
 import { Files } from './Files'
@@ -15,7 +16,9 @@ interface Props {
   readonly signature: string
   readonly header: HeaderProps
   readonly onAct: (action: ThreadAction) => void
-  readonly onReply: (body: string, files: readonly OutgoingFile[], people: Recipients) => Promise<void>
+  readonly onReply: (body: string, files: readonly OutgoingFile[], people: Recipients, draftId?: string) => Promise<void>
+  readonly stored?: ReplyDraft
+  readonly onDraft: (draft: ReplyDraft | null) => void
   readonly onUnsubscribed: (done: Unsubscribed) => void
   readonly onForward: () => void
 }
@@ -148,6 +151,29 @@ const peopleLine = (people: Recipients): string =>
 
 const defaultPeople = (thread: Thread): Recipients => ({ to: thread.replyTo ?? '', cc: thread.replyCc ?? '' })
 
+const fromThread = (thread: Thread): ReplyDraft =>
+  thread.draft
+    ? {
+        body: forwardText(thread.draft.body),
+        people: { to: thread.draft.to || (thread.replyTo ?? ''), cc: thread.draft.cc },
+        files: thread.draft.attachments
+          .filter((attachment) => attachment.part !== '')
+          .map((attachment) => ({ name: attachment.name, size: attachment.size, type: '', data: '' })),
+        saved: thread.draft.id ? { id: thread.draft.id, account: thread.account } : null,
+      }
+    : { body: '', people: defaultPeople(thread), files: [], saved: null }
+
+const replyFields = (thread: Thread, draft: Omit<ReplyDraft, 'saved'>): DraftFields => ({
+  account: thread.account,
+  threadId: thread.id,
+  to: draft.people.to,
+  cc: draft.people.cc,
+  bcc: '',
+  subject: '',
+  body: draft.body,
+  files: draft.files,
+})
+
 const PeopleField = ({ label, value, onChange }: { readonly label: string; readonly value: string; readonly onChange: (value: string) => void }) => (
   <label className="field">
     <span className="label">{label}</span>
@@ -172,12 +198,41 @@ const senderLine = (message: Message, accountLabel: string): string =>
     .filter((part) => part !== '')
     .join(' ')
 
-export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply, onUnsubscribed, onForward }: Props) => {
+export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply, stored, onDraft, onUnsubscribed, onForward }: Props) => {
   const last = thread.messages[thread.messages.length - 1]
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(last ? [last.id] : []))
-  const [reply, setReply] = useState('')
-  const [files, setFiles] = useState<readonly OutgoingFile[]>([])
-  const [people, setPeople] = useState<Recipients>(() => defaultPeople(thread))
+  const [start] = useState(() => stored ?? fromThread(thread))
+  const [reply, setReply] = useState(start.body)
+  const [files, setFiles] = useState<readonly OutgoingFile[]>(() => (stored ? start.files : []))
+  const [people, setPeople] = useState<Recipients>(start.people)
+  const savedRef = useRef<SavedIn | null>(start.saved)
+  const current = useRef<Omit<ReplyDraft, 'saved'>>({ body: reply, people, files })
+  current.current = { body: reply, people, files }
+  const reported = useRef(onDraft)
+  reported.current = onDraft
+  const report = () => {
+    const draft = { ...current.current, saved: savedRef.current }
+    reported.current(draft.body.trim() === '' && draft.files.length === 0 && !draft.saved ? null : draft)
+  }
+  const saver = useDraftSaver(replyFields(thread, { body: reply, people, files }), { saved: start.saved, content: replyFields(thread, start) }, (saved) => {
+    savedRef.current = saved
+    report()
+  })
+  useEffect(report, [reply, people, files])
+  useEffect(() => {
+    if (stored || !thread.draft) return
+    const draft = thread.draft
+    void (async () => {
+      for (const attachment of draft.attachments.filter((each) => each.part !== '')) {
+        try {
+          const file = await api.fetchAttachment(thread.account, thread.id, draft.messageId, attachment)
+          setFiles((shown) => [...shown, file])
+        } catch (error) {
+          setNote(`${attachment.name} could not be loaded: ${errorText(error)}`)
+        }
+      }
+    })()
+  }, [])
   const [editingPeople, setEditingPeople] = useState(false)
   const [reviewRecipients, setReviewRecipients] = useState(false)
   const [busy, setBusy] = useState<'drafting' | 'sending' | null>(null)
@@ -224,12 +279,17 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
     if (reply.trim() === '' || people.to.trim() === '' || busy || reviewRecipients) return
     setBusy('sending')
     setNote(null)
+    const saved = await saver.stop()
     try {
-      await onReply(reply.trim(), files, people)
+      await onReply(reply.trim(), files, people, saved?.id)
+      savedRef.current = null
       setReply('')
       setFiles([])
       setEditingPeople(false)
     } catch (error) {
+      saver.restart(saved, null)
+      savedRef.current = saved
+      void saver.flush()
       if (error instanceof ChangedReply) {
         setPeople(defaultPeople(error.thread))
         setReviewRecipients(true)

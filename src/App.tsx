@@ -7,14 +7,16 @@ import { Help } from './components/Help'
 import { Reader } from './components/Reader'
 import { Settings } from './components/Settings'
 import { ThreadList } from './components/ThreadList'
-import { emptyDraft, forwardDraft, indexOf, initialState, listKey, reduce, withPending, type PendingAction, type Screen } from './store'
+import { isBlank, useDraftSaver, type ReplyDraft } from './drafts'
+import { emptyDraft, forwardDraft, indexOf, initialState, listKey, reduce, savedDraft, withPending, type Fetching, type PendingAction, type Screen } from './store'
 
-const VIEWS: readonly View[] = ['inbox', 'spam', 'sent']
+const VIEWS: readonly View[] = ['inbox', 'spam', 'sent', 'drafts']
 
 const EMPTY: Readonly<Record<View, string>> = {
   inbox: 'Inbox is clear.',
   spam: 'No spam.',
   sent: 'Nothing sent yet.',
+  drafts: 'No drafts.',
 }
 
 const REFRESH_MS = 30_000
@@ -43,6 +45,13 @@ export const App = () => {
   const cursor = Math.min(state.cursor, Math.max(0, threads.length - 1))
   const openThread = screen.kind === 'thread' ? screen.thread : undefined
   const labelOf = (id: string): string => accounts.find((account) => account.id === id)?.label ?? id
+
+  const refreshAfterSave = () => {
+    if (latest.current.screen.kind === 'list') void refreshRef.current()
+  }
+  const composeSaver = useDraftSaver(state.draft, { saved: null, content: state.draft }, refreshAfterSave)
+  const replies = useRef(new Map<string, ReplyDraft>())
+  const replyKey = (thread: Thread): string => `${thread.account}:${thread.id}`
 
   const clock = useRef(0)
   const pending = useRef(new Map<string, PendingAction & { readonly done: number | null }>())
@@ -83,6 +92,9 @@ export const App = () => {
     }
     if (asked.query === null) void prefetch(asked.account)
   }, [])
+
+  const refreshRef = useRef(refresh)
+  refreshRef.current = refresh
 
   const prefetching = useRef(new Set<string>())
   const prefetch = async (account: string) => {
@@ -183,6 +195,7 @@ export const App = () => {
 
   useEffect(() => {
     const onPop = () => {
+      if (latest.current.screen.kind === 'compose') void composeSaver.flush()
       dispatch({ type: 'screen', screen: { kind: 'list' } })
       requestAnimationFrame(() => window.scrollTo(0, listScroll.current))
     }
@@ -213,13 +226,46 @@ export const App = () => {
 
   const undo = async () => {
     const step = state.toast?.undo
+    const restore = state.toast?.restore
     dispatch({ type: 'toast', toast: null })
+    if (restore) {
+      await composeSaver.flush()
+      composeSaver.restart(null, null)
+      dispatch({ type: 'draft', draft: { ...restore, key: crypto.randomUUID() } })
+      go({ kind: 'compose' })
+      return
+    }
     if (!step) return
     await sendAction(step.account, step.id, step.action).catch(() => undefined)
     void refresh()
   }
 
+  const fetchFiles = async (key: string, fetching: Fetching | null) => {
+    for (const attachment of fetching?.attachments ?? []) {
+      try {
+        const file = await api.fetchAttachment(fetching!.account, fetching!.id, fetching!.messageId, attachment)
+        dispatch({ type: 'draftFiles', key, files: [file] })
+      } catch (error) {
+        dispatch({ type: 'toast', toast: { text: `${attachment.name} could not be added: ${errorText(error)}` } })
+      }
+    }
+  }
+
+  const openSaved = async (thread: Thread) => {
+    const loaded = savedDraft(thread)
+    if (!loaded) return
+    await composeSaver.flush()
+    composeSaver.restart(thread.draft?.id ? { id: thread.draft.id, account: thread.account } : null, loaded.draft)
+    dispatch({ type: 'draft', draft: loaded.draft })
+    go({ kind: 'compose' })
+    void fetchFiles(loaded.draft.key, loaded.fetching)
+  }
+
   const open = (thread: Thread) => {
+    if (thread.messages.length === 0 && thread.draft) {
+      void openSaved(thread)
+      return
+    }
     go({ kind: 'thread', thread })
     if (thread.unread) void act(thread, 'read')
   }
@@ -259,41 +305,60 @@ export const App = () => {
     else void act(thread, 'archive', { text: `${text}, and archived`, undo: 'inbox' })
   }
 
-  const forward = (thread: Thread) => {
+  const forward = async (thread: Thread) => {
     const message = thread.messages.at(-1)
     if (!message) return
     const when = (time: number) => new Date(time).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
-    dispatch({ type: 'draft', draft: forwardDraft(thread, message, when) })
+    const { draft, fetching } = forwardDraft(thread, message, when)
+    await composeSaver.flush()
+    composeSaver.restart(null, null)
+    dispatch({ type: 'draft', draft })
     go({ kind: 'compose' })
+    void fetchFiles(draft.key, fetching)
   }
 
   const sendDraft = async () => {
     setSending(true)
+    const mail = state.draft
+    const saved = await composeSaver.stop()
     try {
-      const { account } = state.draft
-      await api.send(state.draft)
-      dispatch({ type: 'draft', draft: emptyDraft(account) })
+      await api.send(mail, saved?.account === mail.account ? saved.id : undefined)
+      if (saved && saved.account !== mail.account) void api.deleteDraft(saved.account, saved.id).catch(() => undefined)
+      dispatch({ type: 'draft', draft: emptyDraft(mail.account) })
       dispatch({ type: 'toast', toast: { text: 'Sent' } })
       back()
       void refresh()
     } catch (error) {
+      composeSaver.restart(saved, null)
+      void composeSaver.flush()
       dispatch({ type: 'toast', toast: { text: `Not sent: ${errorText(error)}` } })
     }
     setSending(false)
   }
 
-  const sendReply = async (thread: Thread, body: string, files: readonly OutgoingFile[], people: Recipients) => {
+  const discardDraft = async () => {
+    const mail = state.draft
+    dispatch({ type: 'draft', draft: emptyDraft(mail.account) })
+    back()
+    const saved = await composeSaver.stop()
+    if (saved) void api.deleteDraft(saved.account, saved.id).catch(() => undefined)
+    if (!isBlank(mail)) dispatch({ type: 'toast', toast: { text: 'Draft discarded', restore: mail } })
+    void refresh()
+  }
+
+  const sendReply = async (thread: Thread, body: string, files: readonly OutgoingFile[], people: Recipients, draftId?: string) => {
     const stillOpen = () => {
       const current = latest.current.screen
       return current.kind === 'thread' && current.thread.account === thread.account && current.thread.id === thread.id
     }
     let updated: Thread
     try {
-      updated = await api.reply(thread, body, files, people)
+      updated = await api.reply(thread, body, files, people, draftId)
     } catch (error) {
       if (error instanceof ChangedReply && stillOpen()) dispatch({ type: 'screen', screen: { kind: 'thread', thread: error.thread } })
       throw error
     }
+    replies.current.delete(replyKey(thread))
     if (stillOpen()) dispatch({ type: 'screen', screen: { kind: 'thread', thread: updated } })
     dispatch({ type: 'toast', toast: { text: 'Sent' } })
     void refresh()
@@ -329,7 +394,7 @@ export const App = () => {
           } else perform(target, 'unread')
         },
         r: () => document.getElementById('reply')?.focus(),
-        f: () => openThread && forward(openThread),
+        f: () => openThread && void forward(openThread),
         c: () => go({ kind: 'compose' }),
         '/': () => {
           if (screen.kind !== 'list') back()
@@ -339,6 +404,7 @@ export const App = () => {
         '1': () => selectView('inbox'),
         '2': () => selectView('spam'),
         '3': () => selectView('sent'),
+        '4': () => selectView('drafts'),
       }
       const handler = handlers[event.key]
       if (!handler) return
@@ -435,6 +501,7 @@ export const App = () => {
                   cursor={cursor}
                   accountLabels={mixed ? new Map(accounts.map((account) => [account.id, account.label])) : null}
                   onOpen={open}
+                  drafts={view === 'drafts' && !searching}
                   onToggleRead={(thread) => void act(thread, thread.unread ? 'read' : 'unread')}
                 />
               )}
@@ -451,9 +518,15 @@ export const App = () => {
           signature={accounts.find((account) => account.id === openThread.account)?.signature ?? ''}
           header={header}
           onAct={(action) => perform(openThread, action)}
-          onReply={(body, files, people) => sendReply(openThread, body, files, people)}
+          onReply={(body, files, people, draftId) => sendReply(openThread, body, files, people, draftId)}
+          stored={replies.current.get(replyKey(openThread))}
+          onDraft={(draft) => {
+            if (draft) replies.current.set(replyKey(openThread), draft)
+            else replies.current.delete(replyKey(openThread))
+            refreshAfterSave()
+          }}
           onUnsubscribed={(done) => unsubscribed(openThread, done)}
-          onForward={() => forward(openThread)}
+          onForward={() => void forward(openThread)}
         />
       )}
 
@@ -465,10 +538,7 @@ export const App = () => {
           header={header}
           onChange={(draft) => dispatch({ type: 'draft', draft })}
           onSend={() => void sendDraft()}
-          onDiscard={() => {
-            dispatch({ type: 'draft', draft: emptyDraft(state.draft.account) })
-            back()
-          }}
+          onDiscard={() => void discardDraft()}
         />
       )}
 
@@ -479,7 +549,7 @@ export const App = () => {
       {state.toast && (
         <p className="toast" role="status">
           {state.toast.text}
-          {state.toast.undo && (
+          {(state.toast.undo || state.toast.restore) && (
             <button type="button" onClick={() => void undo()}>
               Undo
             </button>

@@ -171,7 +171,7 @@ const accessToken = async (account: string, force = false): Promise<string> => {
   return refresh(row)
 }
 
-export const gmailUpload = async <T>(account: string, path: string, metadata: object, message: Uint8Array): Promise<T> => {
+export const gmailUpload = async <T>(account: string, path: string, metadata: object, message: Uint8Array, method = 'POST'): Promise<T> => {
   const boundary = `minimail-upload-${crypto.randomUUID()}`
   const body = Buffer.concat([
     Buffer.from(
@@ -182,7 +182,7 @@ export const gmailUpload = async <T>(account: string, path: string, metadata: ob
     Buffer.from(`\r\n--${boundary}--\r\n`),
   ])
   return gmail<T>(account, `${path}?uploadType=multipart`, {
-    method: 'POST',
+    method,
     headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
     body,
   }, undefined, undefined, GMAIL_UPLOAD)
@@ -216,5 +216,6 @@ export const gmail = async <T>(
     const detail = (await readMailJson(response, 64 * 1024).catch(() => null)) as { error?: { message?: string } } | null
     throw new GmailError(response.status, `Gmail said ${response.status}: ${detail?.error?.message ?? response.statusText}`)
   }
+  if (response.status === 204) return undefined as T
   return readMailJson<T>(response, limit)
 }

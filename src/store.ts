@@ -8,14 +8,8 @@ export type Screen =
   | { readonly kind: 'settings' }
   | { readonly kind: 'help' }
 
-export interface Forwarded {
-  readonly account: string
-  readonly id: string
-  readonly messageId: string
-  readonly attachments: readonly Attachment[]
-}
-
 export interface Draft {
+  readonly key: string
   readonly account: string
   readonly to: string
   readonly cc: string
@@ -23,28 +17,66 @@ export interface Draft {
   readonly subject: string
   readonly body: string
   readonly files: readonly OutgoingFile[]
-  readonly forward?: Forwarded
 }
 
-export const emptyDraft = (account: string): Draft => ({ account, to: '', cc: '', bcc: '', subject: '', body: '', files: [] })
+export const emptyDraft = (account: string): Draft => ({
+  key: crypto.randomUUID(),
+  account,
+  to: '',
+  cc: '',
+  bcc: '',
+  subject: '',
+  body: '',
+  files: [],
+})
+
+export interface Fetching {
+  readonly account: string
+  readonly id: string
+  readonly messageId: string
+  readonly attachments: readonly Attachment[]
+}
+
+export const savedDraft = (thread: Thread): { readonly draft: Draft; readonly fetching: Fetching | null } | null => {
+  const saved = thread.draft
+  if (!saved) return null
+  const attachments = saved.attachments.filter((attachment) => attachment.part !== '')
+  return {
+    draft: {
+      ...emptyDraft(thread.account),
+      to: saved.to,
+      cc: saved.cc,
+      bcc: saved.bcc,
+      subject: saved.subject,
+      body: forwardText(saved.body),
+    },
+    fetching: attachments.length > 0 ? { account: thread.account, id: thread.id, messageId: saved.messageId, attachments } : null,
+  }
+}
 
 const forwardedFrom = (message: Message): string =>
   message.mine || !message.address || message.address === message.from ? message.from : `${message.from} <${message.address}>`
 
-export const forwardDraft = (thread: Thread, message: Message, when: (time: number) => string): Draft => ({
-  ...emptyDraft(thread.account),
-  subject: /^fwd?:/i.test(thread.subject) ? thread.subject : `Fwd: ${thread.subject}`,
-  body: [
-    '',
-    '',
-    '---------- Forwarded message ----------',
-    `From: ${forwardedFrom(message)}`,
-    `Date: ${when(message.at)}`,
-    `Subject: ${thread.subject}`,
-    '',
-    forwardText(message.body),
-  ].join('\n'),
-  forward: {
+export const forwardDraft = (
+  thread: Thread,
+  message: Message,
+  when: (time: number) => string,
+): { readonly draft: Draft; readonly fetching: Fetching } => ({
+  draft: {
+    ...emptyDraft(thread.account),
+    subject: /^fwd?:/i.test(thread.subject) ? thread.subject : `Fwd: ${thread.subject}`,
+    body: [
+      '',
+      '',
+      '---------- Forwarded message ----------',
+      `From: ${forwardedFrom(message)}`,
+      `Date: ${when(message.at)}`,
+      `Subject: ${thread.subject}`,
+      '',
+      forwardText(message.body),
+    ].join('\n'),
+  },
+  fetching: {
     account: thread.account,
     id: thread.id,
     messageId: message.id,
@@ -55,6 +87,7 @@ export const forwardDraft = (thread: Thread, message: Message, when: (time: numb
 export interface Toast {
   readonly text: string
   readonly undo?: { readonly account: string; readonly id: string; readonly action: ThreadAction }
+  readonly restore?: Draft
 }
 
 export interface State {
@@ -81,6 +114,7 @@ export type Action =
   | { type: 'screen'; screen: Screen }
   | { type: 'acted'; account: string; id: string; action: ThreadAction }
   | { type: 'draft'; draft: Draft }
+  | { type: 'draftFiles'; key: string; files: readonly OutgoingFile[] }
   | { type: 'toast'; toast: Toast | null }
 
 export const initialState = (): State => ({
@@ -109,6 +143,7 @@ const FLAGS: Readonly<Record<ThreadAction, Partial<Thread>>> = {
 
 const staysInView = (thread: Thread, view: View, searching: boolean): boolean => {
   if (searching) return !thread.inSpam
+  if (view === 'drafts') return true
   if (view === 'inbox') return thread.inInbox
   if (view === 'spam') return thread.inSpam
   return true
@@ -194,6 +229,8 @@ export const reduce = (state: State, action: Action): State => {
     }
     case 'draft':
       return { ...state, draft: action.draft }
+    case 'draftFiles':
+      return state.draft.key === action.key ? { ...state, draft: { ...state.draft, files: [...state.draft.files, ...action.files] } } : state
     case 'toast':
       return { ...state, toast: action.toast }
   }

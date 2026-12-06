@@ -1,9 +1,9 @@
-import type { Account, Attachment, Thread, ThreadAction, View } from '../shared/types'
+import type { Account, Attachment, DraftContent, Thread, ThreadAction, View } from '../shared/types'
 import { DEMO, aiRow, saveTag } from './db'
 import { ACCOUNTS, THREADS, type Thread as DemoThread } from './demoData'
 import { checkReplyTarget, checkUnsubscribe } from './mailbox'
 import { matchesQuery } from './search'
-import type { FileToSend, Mailbox } from './mailbox'
+import type { DraftToSave, FileToSend, Mailbox } from './mailbox'
 
 export const demoAccounts: readonly Account[] = ACCOUNTS.map(({ id, label, email }) => ({
   id,
@@ -98,14 +98,36 @@ const withTag = (thread: Thread): Thread => {
   return tag ? { ...thread, tag } : thread
 }
 
-const lastAt = (thread: Thread): number => thread.messages[thread.messages.length - 1]?.at ?? 0
+const lastAt = (thread: Thread): number => thread.messages.at(-1)?.at ?? thread.draft?.at ?? 0
 
 const inView = (thread: Thread, view: View): boolean =>
   view === 'inbox'
     ? thread.inInbox
     : view === 'spam'
       ? thread.inSpam
-      : thread.messages.some((message) => message.mine)
+      : view === 'drafts'
+        ? thread.draft !== undefined
+        : thread.messages.some((message) => message.mine)
+
+const draftOf = (draft: DraftToSave, id: string): DraftContent => {
+  const messageId = crypto.randomUUID()
+  return {
+    id,
+    messageId,
+    to: draft.to,
+    cc: draft.cc,
+    bcc: draft.bcc,
+    subject: draft.subject,
+    body: draft.body,
+    attachments: keep(messageId, draft.files),
+    at: Date.now(),
+  }
+}
+
+const withoutDraft = (thread: Thread): Thread => {
+  const { draft: _dropped, ...rest } = thread
+  return rest
+}
 
 const matches = (thread: Thread, query: string): boolean =>
   !thread.inSpam &&
@@ -146,7 +168,7 @@ export const demoMailbox: Mailbox = {
 
   async attachment(account, id, messageId, part) {
     const thread = threads.find((candidate) => candidate.account === account && candidate.id === id)
-    if (!thread?.messages.some((message) => message.id === messageId)) return null
+    if (!thread?.messages.some((message) => message.id === messageId) && thread?.draft?.messageId !== messageId) return null
     const file = files.get(messageId)?.[Number(part) - 1]
     return file ? { name: file.name, data: file.data } : null
   },
@@ -204,6 +226,30 @@ export const demoMailbox: Mailbox = {
     checkUnsubscribe(found.unsubscribe, expected)
     if (found.unsubscribe.via === 'web') throw new Error('Unsubscribe in your browser.')
     return found.unsubscribe
+  },
+
+  async saveDraft(account, draft) {
+    const owner = draft.threadId
+      ? threads.find((thread) => thread.account === account && thread.id === draft.threadId)
+      : threads.find((thread) => thread.account === account && draft.id !== undefined && thread.draft?.id === draft.id)
+    if (draft.threadId && !owner) throw new Error('Thread not found.')
+    const id = owner?.draft?.id ?? draft.id ?? crypto.randomUUID()
+    const saved = draftOf(draft, id)
+    if (owner) {
+      change(owner.id, (thread) => ({ ...thread, draft: saved, ...(thread.messages.length === 0 ? { subject: draft.subject || 'No subject', who: draft.to || 'No recipient' } : {}) }))
+    } else {
+      threads = [
+        { id: crypto.randomUUID(), account, subject: draft.subject || 'No subject', who: draft.to || 'No recipient', unread: false, inInbox: false, inSpam: false, draft: saved, messages: [] },
+        ...threads,
+      ]
+    }
+    return { id }
+  },
+
+  async deleteDraft(account, id) {
+    threads = threads
+      .map((thread) => (thread.account === account && thread.draft?.id === id ? withoutDraft(thread) : thread))
+      .filter((thread) => thread.messages.length > 0 || thread.draft !== undefined)
   },
 
   ownerName: () => 'John',

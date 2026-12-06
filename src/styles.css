@@ -320,6 +320,10 @@ img.avatar {
   color: var(--faint);
 }
 
+.tag.draft {
+  color: var(--soft);
+}
+
 .when {
   text-align: right;
   white-space: nowrap;
