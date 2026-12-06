@@ -86,3 +86,42 @@ test('a list shows a return time tomorrow as Tomorrow', () => {
   expect(formatShort(at('2026-12-07T08:00:00').getTime(), now)).toBe('Tomorrow')
   expect(formatShort(at('2026-12-05T08:00:00').getTime(), now)).toBe('Yesterday')
 })
+
+test('a due snooze is dropped without touching mail already back in the inbox or in spam, and a bounce is no answer', async () => {
+  const inbox = { ...thread('back'), inInbox: true }
+  const spam = { ...thread('junk'), inSpam: true }
+  const bounced = thread('bounced')
+  for (const each of [inbox, spam, bounced]) snooze('snoozer', each, 1000)
+  const bounce = { ...message('bounced-2', false), from: 'Mail Delivery Subsystem', address: 'mailer-daemon@googlemail.com' }
+  const threads = new Map<string, Thread | Error>([
+    ['back', inbox],
+    ['junk', spam],
+    ['bounced', { ...bounced, messages: [...bounced.messages, bounce] }],
+  ])
+  const acted: string[] = []
+  expect(await wakeSnoozes(mailboxOf(threads, acted), ['snoozer'], 2000)).toBe(1)
+  expect(acted).toEqual(['bounced:inbox', 'bounced:unread'])
+  expect(snoozesOf('snoozer').map((entry) => entry.thread)).not.toContain('back')
+  expect(snoozesOf('snoozer').map((entry) => entry.thread)).not.toContain('junk')
+})
+
+test('snoozing again while a snooze is being woken keeps the new time, and a second wake waits for the first', async () => {
+  const again = thread('again')
+  snooze('snoozer', again, 1000)
+  let resnoozed = false
+  const acted: string[] = []
+  const mailbox = {
+    ...mailboxOf(new Map(), acted),
+    thread: async () => {
+      if (!resnoozed) {
+        resnoozed = true
+        snooze('snoozer', again, 9000)
+        expect(await wakeSnoozes(mailboxOf(new Map(), acted), ['snoozer'], 2000)).toBe(0)
+      }
+      return again
+    },
+  } as Mailbox
+  expect(await wakeSnoozes(mailbox, ['snoozer'], 2000)).toBe(0)
+  expect(acted).toEqual([])
+  expect(snoozedUntil('snoozer', 'again')).toBe(9000)
+})

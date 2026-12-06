@@ -186,7 +186,7 @@ const check = (request: Request, access: Access): void => {
 const forPage = (thread: Thread): Thread => {
   const original = thread.messages.some((message) => message.html) ? originalPass(thread.account, thread.id) : undefined
   const logos = thread.messages.some((message) => message.logo) ? logoPass() : undefined
-  const until = snoozedUntil(thread.account, thread.id)
+  const until = thread.inInbox ? undefined : snoozedUntil(thread.account, thread.id)
   return {
     ...thread,
     ...(original ? { originalPass: original } : {}),
@@ -625,8 +625,22 @@ const listen = (hostname: string, port: number) => Bun.serve({
         }
         const thread = await mailbox.thread(account, threadId(fields))
         if (!thread) throw new Refusal('Thread not found.', 404)
+        if (thread.messages.length === 0) throw new Refusal('A draft on its own cannot be snoozed.', 400)
+        if (thread.inSpam) throw new Refusal('Mail in Spam cannot be snoozed.', 400)
         if (thread.inInbox) await mailbox.act(account, thread.id, 'archive')
         snooze(account, thread, until)
+        watchSoon()
+        return json({ ok: true })
+      }),
+    },
+
+    '/api/snooze/cancel': {
+      POST: api(async (request) => {
+        const fields = await body(request)
+        const account = knownAccount(text(fields, 'account'))
+        const id = threadId(fields)
+        unsnooze(account, id)
+        if (fields.inbox === true) await mailbox.act(account, id, 'inbox')
         watchSoon()
         return json({ ok: true })
       }),

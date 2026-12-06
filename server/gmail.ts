@@ -640,7 +640,8 @@ const listSnoozed = async (account: string): Promise<ThreadList> => {
   ])
   const stored = read.flatMap((thread) => (thread && !trashed(thread) ? [thread] : []))
   await withDraftIds(account, stored)
-  return { threads: stored.map((thread) => toThread(account, thread)), unread: inbox.threadsUnread ?? 0 }
+  const threads = stored.map((thread) => toThread(account, thread)).filter((thread) => !thread.inInbox && !thread.inSpam)
+  return { threads, unread: inbox.threadsUnread ?? 0 }
 }
 
 export const gmailbox: Mailbox = {

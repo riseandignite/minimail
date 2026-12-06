@@ -109,7 +109,7 @@ const inView = (thread: Thread, view: View): boolean =>
       : view === 'drafts'
         ? thread.draft !== undefined
         : view === 'snoozed'
-          ? snoozedUntil(thread.account, thread.id) !== undefined
+          ? snoozedUntil(thread.account, thread.id) !== undefined && !thread.inInbox && !thread.inSpam
           : thread.messages.some((message) => message.mine)
 
 const draftOf = (draft: DraftToSave, id: string): DraftContent => {

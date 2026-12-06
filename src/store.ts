@@ -95,6 +95,7 @@ export interface Toast {
   readonly text: string
   readonly undo?: { readonly account: string; readonly id: string; readonly action: ThreadAction }
   readonly restore?: Draft
+  readonly revert?: () => Promise<void>
 }
 
 export interface State {

@@ -26,6 +26,7 @@ const EMPTY: Readonly<Record<View, string>> = {
 const REFRESH_MS = 30_000
 const UNDO_SEND_MS = 10_000
 const TOAST_MS = 6_000
+const MINUTE = 60_000
 const REFRESH_WHILE_TAGGING_MS = 8_000
 const SEARCH_DELAY_MS = 250
 
@@ -317,7 +318,13 @@ export const App = () => {
   const undo = async () => {
     const step = state.toast?.undo
     const restore = state.toast?.restore
+    const revert = state.toast?.revert
     dispatch({ type: 'toast', toast: null })
+    if (revert) {
+      await revert().catch((error: unknown) => dispatch({ type: 'toast', toast: { text: `Not undone: ${errorText(error)}` } }))
+      void refresh()
+      return
+    }
     if (restore) {
       await composeSaver.flush()
       composeSaver.restart(null, null)
@@ -410,11 +417,19 @@ export const App = () => {
     const next = screen.kind === 'thread' ? neighbor(thread, 1) : undefined
     if (screen.kind === 'thread' && !next) back()
     dispatch({ type: 'acted', account: thread.account, id: thread.id, action: 'archive' })
-    dispatch({
-      type: 'toast',
-      toast: { text: `Snoozed until ${formatAhead(until)}`, undo: { account: thread.account, id: thread.id, action: 'inbox' } },
-    })
-    void sendAction(thread.account, thread.id, 'archive', () => api.snooze(thread.account, thread.id, until))
+    const request = sendAction(thread.account, thread.id, 'archive', () => api.snooze(thread.account, thread.id, until))
+    const before = thread.snoozedUntil
+    const revert = async () => {
+      if (!(await request.then(() => true, () => false))) return
+      if (before !== undefined && before > Date.now() + MINUTE) await api.snooze(thread.account, thread.id, before)
+      else if (!thread.inInbox) await api.cancelSnooze(thread.account, thread.id, false)
+      else {
+        dispatch({ type: 'acted', account: thread.account, id: thread.id, action: 'inbox' })
+        await sendAction(thread.account, thread.id, 'inbox', () => api.cancelSnooze(thread.account, thread.id, true))
+      }
+    }
+    dispatch({ type: 'toast', toast: { text: `Snoozed until ${formatAhead(until)}`, revert } })
+    void request
       .catch((error: unknown) => dispatch({ type: 'toast', toast: { text: `Not snoozed: ${errorText(error)}` } }))
       .finally(() => void refresh())
     if (next) openFromReader(next)
@@ -601,7 +616,7 @@ export const App = () => {
         '3': () => selectView('sent'),
         '4': () => selectView('drafts'),
         '5': () => selectView('snoozed'),
-        b: () => target && !target.inSpam && setSnoozing(target),
+        b: () => target && !target.inSpam && target.messages.length > 0 && setSnoozing(target),
       }
       const handler = handlers[event.key]
       if (!handler) return
@@ -761,7 +776,7 @@ export const App = () => {
           {state.toast && (
             <p className="toast" role="status">
               {state.toast.text}
-              {(state.toast.undo || state.toast.restore) && (
+              {(state.toast.undo || state.toast.restore || state.toast.revert) && (
                 <button type="button" onClick={() => void undo()}>
                   Undo
                 </button>

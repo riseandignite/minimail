@@ -37,28 +37,50 @@ export const snoozesOf = (account: string): Snooze[] =>
 const due = (now: number): Snooze[] =>
   db.query<Snooze, [number]>('SELECT account, thread, until, last FROM snoozes WHERE until <= ?').all(now)
 
+const BOUNCE = /^(mailer-daemon|postmaster)@/i
+const LEASE_MS = 5 * 60_000
+
 export const answeredSince = (thread: Thread, last: string): boolean => {
   const at = thread.messages.findIndex((message) => message.id === last)
-  return at !== -1 && thread.messages.slice(at + 1).some((message) => !message.mine)
+  return at !== -1 && thread.messages.slice(at + 1).some((message) => !message.mine && !BOUNCE.test(message.address ?? ''))
 }
 
+const claim = (entry: Snooze, lease: number): boolean =>
+  db.run('UPDATE snoozes SET until = ? WHERE account = ? AND thread = ? AND until = ?', [lease, entry.account, entry.thread, entry.until])
+    .changes === 1
+
+const release = (entry: Snooze, lease: number): void => {
+  db.run('DELETE FROM snoozes WHERE account = ? AND thread = ? AND until = ?', [entry.account, entry.thread, lease])
+}
+
+let waking = false
+
 export const wakeSnoozes = async (mailbox: Mailbox, accounts: readonly string[], now = Date.now()): Promise<number> => {
-  let woken = 0
-  for (const entry of due(now)) {
-    if (!accounts.includes(entry.account)) {
-      forgetSnoozes(entry.account)
-      continue
-    }
-    try {
-      const thread = await mailbox.thread(entry.account, entry.thread)
-      if (thread && !answeredSince(thread, entry.last)) {
-        await mailbox.act(entry.account, entry.thread, 'inbox')
-        await mailbox.act(entry.account, entry.thread, 'unread')
-        woken++
+  if (waking) return 0
+  waking = true
+  try {
+    let woken = 0
+    for (const entry of due(now)) {
+      if (!accounts.includes(entry.account)) {
+        forgetSnoozes(entry.account)
+        continue
       }
-      unsnooze(entry.account, entry.thread)
-    } catch {
+      const lease = now + LEASE_MS
+      if (!claim(entry, lease)) continue
+      try {
+        const thread = await mailbox.thread(entry.account, entry.thread)
+        const stillMine = snoozedUntil(entry.account, entry.thread) === lease
+        if (stillMine && thread && !thread.inInbox && !thread.inSpam && !answeredSince(thread, entry.last)) {
+          await mailbox.act(entry.account, entry.thread, 'inbox')
+          await mailbox.act(entry.account, entry.thread, 'unread')
+          woken++
+        }
+        release(entry, lease)
+      } catch {
+      }
     }
+    return woken
+  } finally {
+    waking = false
   }
-  return woken
 }
