@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { Account } from '../../shared/types'
-import type { Draft } from '../store'
+import type { Draft, Forwarded } from '../store'
+import { formatSize } from '../format'
 import { Files } from './Files'
 import { Grow } from './Grow'
 import { Signature } from './Signature'
@@ -15,6 +16,11 @@ interface Props {
   readonly onSend: () => void
   readonly onDiscard: () => void
 }
+
+const withoutAttachment = (forward: Forwarded, part: string): Forwarded => ({
+  ...forward,
+  attachments: forward.attachments.filter((attachment) => attachment.part !== part),
+})
 
 const nextAccount = (draft: Draft, accounts: readonly Account[]): Draft => {
   const index = accounts.findIndex((account) => account.id === draft.account)
@@ -109,6 +115,26 @@ export const Compose = ({ draft, accounts, sending, header, onChange, onSend, on
           onChange={(body) => onChange({ ...draft, body })}
         />
         {from && from.signature !== '' && <Signature text={from.signature} />}
+        {draft.forward && draft.forward.attachments.length > 0 && (
+          <div className="files">
+            <span className="faint">Forwarding</span>
+            {draft.forward.attachments.map((attachment) => (
+              <span key={attachment.part} className="file">
+                {attachment.name}
+                <span className="faint"> {formatSize(attachment.size)} </span>
+                <button
+                  type="button"
+                  className="faint"
+                  aria-label={`Remove ${attachment.name}`}
+                  disabled={sending}
+                  onClick={() => onChange({ ...draft, forward: draft.forward && withoutAttachment(draft.forward, attachment.part) })}
+                >
+                  Remove
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
         <Files files={draft.files} disabled={sending} onChange={(files) => onChange({ ...draft, files })} />
       </form>
     </>

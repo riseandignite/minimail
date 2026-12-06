@@ -1,4 +1,5 @@
-import type { AppState, OutgoingFile, Thread, ThreadAction, ThreadList, View } from '../shared/types'
+import { forwardText } from '../shared/links'
+import type { AppState, Attachment, Message, OutgoingFile, Thread, ThreadAction, ThreadList, View } from '../shared/types'
 
 export type Screen =
   | { readonly kind: 'list' }
@@ -6,6 +7,13 @@ export type Screen =
   | { readonly kind: 'compose' }
   | { readonly kind: 'settings' }
   | { readonly kind: 'help' }
+
+export interface Forwarded {
+  readonly account: string
+  readonly id: string
+  readonly messageId: string
+  readonly attachments: readonly Attachment[]
+}
 
 export interface Draft {
   readonly account: string
@@ -15,9 +23,34 @@ export interface Draft {
   readonly subject: string
   readonly body: string
   readonly files: readonly OutgoingFile[]
+  readonly forward?: Forwarded
 }
 
 export const emptyDraft = (account: string): Draft => ({ account, to: '', cc: '', bcc: '', subject: '', body: '', files: [] })
+
+const forwardedFrom = (message: Message): string =>
+  message.mine || !message.address || message.address === message.from ? message.from : `${message.from} <${message.address}>`
+
+export const forwardDraft = (thread: Thread, message: Message, when: (time: number) => string): Draft => ({
+  ...emptyDraft(thread.account),
+  subject: /^fwd?:/i.test(thread.subject) ? thread.subject : `Fwd: ${thread.subject}`,
+  body: [
+    '',
+    '',
+    '---------- Forwarded message ----------',
+    `From: ${forwardedFrom(message)}`,
+    `Date: ${when(message.at)}`,
+    `Subject: ${thread.subject}`,
+    '',
+    forwardText(message.body),
+  ].join('\n'),
+  forward: {
+    account: thread.account,
+    id: thread.id,
+    messageId: message.id,
+    attachments: message.attachments.filter((attachment) => attachment.part !== ''),
+  },
+})
 
 export interface Toast {
   readonly text: string

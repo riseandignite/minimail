@@ -354,6 +354,7 @@ test('an attachment is fetched only by a real part id, from a message in the thr
   const sneaky = await gmailbox.attachment(ME, 'spoof', message, '4')
   expect(sneaky?.name).toBe('ssh_fdp.exe')
   expect(first('spoof').attachments.at(-1)).toMatchObject({ part: '', name: 'odd-part.txt' })
+  expect(invoice?.type).toBe('application/pdf')
   expect(await gmailbox.attachment(ME, 'spoof', message, '../5')).toBeNull()
   expect(await gmailbox.attachment(ME, 'spoof', message, '0')).toBeNull()
   expect(await gmailbox.attachment(ME, 'honest', message, '2')).toBeNull()
@@ -675,7 +676,7 @@ test('the list shows the name alone; an open thread shows the address and the wa
   expect(row).toContain('src="/api/logo/shop.example"')
   const read = (messages: typeof thread.messages): string => renderToStaticMarkup(createElement(Reader, {
     thread: { ...thread, messages }, accountLabel: 'Me', signature: '',
-    header: { current: 'inbox', unread: 0, onView: noop }, onAct: noop, onReply: async () => {}, onUnsubscribed: noop,
+    header: { current: 'inbox', unread: 0, onView: noop }, onAct: noop, onReply: async () => {}, onUnsubscribed: noop, onForward: noop,
   }))
   expect(read([sender, first('honest')]).match(/class="msg folded"[^>]*>(.*?)<\/button>/s)?.[1]).toContain('(not verified)')
   const shown = read([first('honest'), sender])
@@ -735,7 +736,7 @@ test('unsubscribe is offered only by senders Gmail confirmed, and shows where it
   const noop = () => {}
   const page = renderToStaticMarkup(createElement(Reader, {
     thread: find('newsletter'), accountLabel: 'Me', signature: '',
-    header: { current: 'inbox', unread: 0, onView: noop }, onAct: noop, onReply: async () => {}, onUnsubscribed: noop,
+    header: { current: 'inbox', unread: 0, onView: noop }, onAct: noop, onReply: async () => {}, onUnsubscribed: noop, onForward: noop,
   }))
   expect(page).toContain('title="Tells news.example to stop sending you this, then archives it.">Unsubscribe</button>')
   expect(page).not.toContain('secret-token')

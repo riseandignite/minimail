@@ -23,6 +23,7 @@ export interface Recipients {
 
 export interface AttachmentFile {
   readonly name: string
+  readonly type?: string
   readonly data: Uint8Array
 }
 

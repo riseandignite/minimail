@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { Thread, ThreadList } from '../shared/types'
-import { initialState, reduce, withPending, type State } from '../src/store'
+import { forwardDraft, initialState, reduce, withPending, type State } from '../src/store'
 
 const thread = (id: string, unread: boolean): Thread => ({
   id,
@@ -47,4 +47,28 @@ test('the cursor stays put when the thread is not in the list', () => {
   const list: ThreadList = { threads: [thread('A', false), thread('B', false)], unread: 0 }
   const state = reduce({ ...initialState(), list, cursor: 1 }, { type: 'cursorOn', account: 'a', id: 'Z' })
   expect(state.cursor).toBe(1)
+})
+
+test('a forward quotes the sender, keeps link addresses, and carries the attachments it can fetch', () => {
+  const original: Thread = {
+    ...thread('T', false),
+    subject: 'Invoice 0031',
+    messages: [
+      {
+        id: 'm1',
+        from: 'Maya Chen',
+        address: 'maya@x.example',
+        mine: false,
+        at: 0,
+        body: 'Pay \u0001here\u0002https://pay.example/0031\u0003 by Friday.',
+        attachments: [{ part: '2', name: 'invoice.pdf', size: 10 }, { part: '', name: 'unreadable.bin', size: 1 }],
+      },
+    ],
+  }
+  const draft = forwardDraft(original, original.messages[0]!, () => 'Jan 1')
+  expect(draft.subject).toBe('Fwd: Invoice 0031')
+  expect(draft.to).toBe('')
+  expect(draft.body).toContain('From: Maya Chen <maya@x.example>\nDate: Jan 1\nSubject: Invoice 0031\n\nPay here <https://pay.example/0031> by Friday.')
+  expect(draft.forward).toEqual({ account: 'a', id: 'T', messageId: 'm1', attachments: [{ part: '2', name: 'invoice.pdf', size: 10 }] })
+  expect(forwardDraft({ ...original, subject: 'Fwd: x' }, original.messages[0]!, () => '').subject).toBe('Fwd: x')
 })

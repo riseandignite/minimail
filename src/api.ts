@@ -104,6 +104,16 @@ export const api = {
       subject: mail.subject.trim(),
       body: mail.body,
       files: mail.files,
+      ...(mail.forward
+        ? {
+            forward: {
+              account: mail.forward.account,
+              id: mail.forward.id,
+              messageId: mail.forward.messageId,
+              parts: mail.forward.attachments.map((attachment) => attachment.part),
+            },
+          }
+        : {}),
     }),
   reply: (thread: Thread, body: string, files: readonly OutgoingFile[], people: Recipients) =>
     send<Thread>('/api/reply', {

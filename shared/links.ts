@@ -69,6 +69,9 @@ export const plainText = (body: string): string => body.replace(MARKED, (_match,
   return host ? label + ' (goes to ' + host + ')' : label
 })
 
+export const forwardText = (body: string): string =>
+  body.replace(MARKED, (_match, label: string, href: string) => (label.trim() === href ? href : `${label} <${href}>`))
+
 const linkifyBare = (text: string): Segment[] => {
   const segments: Segment[] = []
   let position = 0

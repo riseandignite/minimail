@@ -187,6 +187,32 @@ const MAIL_ID = /^[A-Za-z0-9_-]{1,64}$/
 
 const MAX_FILES = 50
 
+const forwardedFiles = async (fields: Record<string, unknown>): Promise<FileToSend[]> => {
+  if (fields.forward === undefined) return []
+  const forward = (typeof fields.forward === 'object' && fields.forward !== null ? fields.forward : {}) as Record<string, unknown>
+  const account = knownAccount(text(forward, 'account'))
+  const id = threadId(forward)
+  const message = text(forward, 'messageId')
+  if (!MAIL_ID.test(message)) throw new Refusal('Unknown message.', 400)
+  const parts = forward.parts
+  if (!Array.isArray(parts) || parts.length > MAX_FILES || !parts.every((part) => typeof part === 'string' && PART_ID.test(part))) {
+    throw new Refusal('Unknown attachment.', 400)
+  }
+  const files: FileToSend[] = []
+  for (const part of parts as string[]) {
+    const file = await mailbox.attachment(account, id, message, part)
+    if (!file) throw new Refusal('A forwarded attachment could not be found.', 404)
+    files.push({ name: file.name, type: mediaType(file.type ?? ''), data: file.data })
+  }
+  return files
+}
+
+const allFiles = async (fields: Record<string, unknown>): Promise<FileToSend[]> => {
+  const files = [...outgoingFiles(fields), ...(await forwardedFiles(fields))]
+  if (files.reduce((sum, file) => sum + file.data.length, 0) > MAX_SEND_BYTES) throw new Refusal('Files can add up to 25 MB at most.', 413)
+  return files
+}
+
 const outgoingFiles = (fields: Record<string, unknown>): FileToSend[] => {
   const value = fields.files ?? []
   if (!Array.isArray(value) || value.length > MAX_FILES) throw new Refusal(`Attach at most ${MAX_FILES} files.`, 400)
@@ -521,7 +547,7 @@ const listen = (hostname: string, port: number) => Bun.serve({
           bcc: addressField(fields, 'bcc', 'Bcc'),
           subject: text(fields, 'subject'),
           body: signed(account, text(fields, 'body')),
-          files: outgoingFiles(fields),
+          files: await allFiles(fields),
         })
         return json({ ok: true })
       }),

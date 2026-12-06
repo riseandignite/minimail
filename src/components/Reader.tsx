@@ -17,6 +17,7 @@ interface Props {
   readonly onAct: (action: ThreadAction) => void
   readonly onReply: (body: string, files: readonly OutgoingFile[], people: Recipients) => Promise<void>
   readonly onUnsubscribed: (done: Unsubscribed) => void
+  readonly onForward: () => void
 }
 
 type Summary = { status: 'idle' } | { status: 'loading' } | { status: 'done'; text: string }
@@ -171,7 +172,7 @@ const senderLine = (message: Message, accountLabel: string): string =>
     .filter((part) => part !== '')
     .join(' ')
 
-export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply, onUnsubscribed }: Props) => {
+export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply, onUnsubscribed, onForward }: Props) => {
   const last = thread.messages[thread.messages.length - 1]
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(last ? [last.id] : []))
   const [reply, setReply] = useState('')
@@ -263,6 +264,7 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
       ? [{ label: unsubscribing ? 'Unsubscribing…' : 'Unsubscribe', title: WAYS[how.via](how.to), onSelect: () => void unsubscribe(how) }]
       : []),
     ...(summary.status === 'idle' ? [{ label: 'Summarize', onSelect: () => void runSummary() }] : []),
+    { label: 'Forward', onSelect: onForward },
   ]
 
   return (

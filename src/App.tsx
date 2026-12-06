@@ -7,7 +7,7 @@ import { Help } from './components/Help'
 import { Reader } from './components/Reader'
 import { Settings } from './components/Settings'
 import { ThreadList } from './components/ThreadList'
-import { emptyDraft, indexOf, initialState, listKey, reduce, withPending, type PendingAction, type Screen } from './store'
+import { emptyDraft, forwardDraft, indexOf, initialState, listKey, reduce, withPending, type PendingAction, type Screen } from './store'
 
 const VIEWS: readonly View[] = ['inbox', 'spam', 'sent']
 
@@ -259,6 +259,14 @@ export const App = () => {
     else void act(thread, 'archive', { text: `${text}, and archived`, undo: 'inbox' })
   }
 
+  const forward = (thread: Thread) => {
+    const message = thread.messages.at(-1)
+    if (!message) return
+    const when = (time: number) => new Date(time).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+    dispatch({ type: 'draft', draft: forwardDraft(thread, message, when) })
+    go({ kind: 'compose' })
+  }
+
   const sendDraft = async () => {
     setSending(true)
     try {
@@ -321,6 +329,7 @@ export const App = () => {
           } else perform(target, 'unread')
         },
         r: () => document.getElementById('reply')?.focus(),
+        f: () => openThread && forward(openThread),
         c: () => go({ kind: 'compose' }),
         '/': () => {
           if (screen.kind !== 'list') back()
@@ -444,6 +453,7 @@ export const App = () => {
           onAct={(action) => perform(openThread, action)}
           onReply={(body, files, people) => sendReply(openThread, body, files, people)}
           onUnsubscribed={(done) => unsubscribed(openThread, done)}
+          onForward={() => forward(openThread)}
         />
       )}
 

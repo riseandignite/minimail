@@ -14,6 +14,7 @@ import {
   displayText,
   fileName,
   htmlToText,
+  mediaType,
   messageIds,
   parseAddress,
   parseAddresses,
@@ -619,7 +620,7 @@ export const gmailbox: Mailbox = {
     if (data === undefined) return null
     const bytes = Buffer.from(data, 'base64url')
     if (bytes.length > MAX_ATTACHMENT_BYTES) throw new MailLimit()
-    return { name: savedName(part.filename ?? ''), data: new Uint8Array(bytes) }
+    return { name: savedName(part.filename ?? ''), type: mediaType(part.mimeType ?? ''), data: new Uint8Array(bytes) }
   },
 
   async act(account, id, action) {
