@@ -12,7 +12,7 @@ const KEYS: readonly (readonly [string, string])[] = [
   ['F', 'Forward'],
   ['C', 'Write'],
   ['/', 'Search'],
-  ['1 – 5', 'Inbox, Spam, Sent, Drafts, Snoozed'],
+  ['1 – 5', 'Inbox, Snoozed, Drafts, Sent, Spam'],
   ['⌘ Enter', 'Send'],
   ['⌘ J', 'Draft a reply from your notes'],
 ]

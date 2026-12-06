@@ -13,7 +13,7 @@ import { forgetContacts } from './contacts'
 import { formatAhead } from './format'
 import { emptyDraft, escapeStep, forwardDraft, type Draft, indexOf, initialState, listKey, noMatchesText, reduce, savedDraft, searchLabel, withPending, type Fetching, type PendingAction, type Screen, type Toast } from './store'
 
-const VIEWS: readonly View[] = ['inbox', 'spam', 'sent', 'drafts', 'snoozed']
+const VIEWS: readonly View[] = ['inbox', 'snoozed', 'drafts', 'sent', 'spam']
 
 const EMPTY: Readonly<Record<View, string>> = {
   inbox: 'Inbox is clear.',
@@ -636,10 +636,10 @@ export const App = () => {
         },
         '?': () => go({ kind: 'help' }),
         '1': () => selectView('inbox'),
-        '2': () => selectView('spam'),
-        '3': () => selectView('sent'),
-        '4': () => selectView('drafts'),
-        '5': () => selectView('snoozed'),
+        '2': () => selectView('snoozed'),
+        '3': () => selectView('drafts'),
+        '4': () => selectView('sent'),
+        '5': () => selectView('spam'),
         b: () => target && !target.inSpam && target.messages.length > 0 && setSnoozing(target),
       }
       const handler = handlers[event.key]

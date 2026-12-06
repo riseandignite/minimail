@@ -16,10 +16,10 @@ export interface HeaderProps {
 
 const VIEWS: readonly { id: View; label: string }[] = [
   { id: 'inbox', label: 'Inbox' },
-  { id: 'spam', label: 'Spam' },
-  { id: 'sent', label: 'Sent' },
-  { id: 'drafts', label: 'Drafts' },
   { id: 'snoozed', label: 'Snoozed' },
+  { id: 'drafts', label: 'Drafts' },
+  { id: 'sent', label: 'Sent' },
+  { id: 'spam', label: 'Spam' },
 ]
 
 interface Props extends HeaderProps {
