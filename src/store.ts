@@ -147,6 +147,7 @@ const staysInView = (thread: Thread, view: View, searching: boolean): boolean =>
   if (view === 'drafts') return true
   if (view === 'inbox') return thread.inInbox
   if (view === 'spam') return thread.inSpam
+  if (view === 'snoozed') return !thread.inInbox && !thread.inSpam
   return true
 }
 

@@ -94,6 +94,7 @@ export const api = {
   threads: (view: View, account: string, query: string, limit = PAGE_SIZE) =>
     call<ThreadList>(`/api/threads?${new URLSearchParams({ view, account, q: query, limit: String(limit) })}`),
   contacts: () => call<{ contacts: Contact[] }>('/api/contacts'),
+  snooze: (account: string, id: string, until: number) => send<{ ok: true }>('/api/snooze', { account, id, until }),
   act: (account: string, id: string, action: ThreadAction) =>
     send<{ ok: true }>('/api/threads/act', { account, id, action }),
   send: (mail: DraftFields, draftId?: string) =>

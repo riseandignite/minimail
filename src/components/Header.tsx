@@ -18,6 +18,7 @@ const VIEWS: readonly { id: View; label: string }[] = [
   { id: 'spam', label: 'Spam' },
   { id: 'sent', label: 'Sent' },
   { id: 'drafts', label: 'Drafts' },
+  { id: 'snoozed', label: 'Snoozed' },
 ]
 
 interface Props extends HeaderProps {

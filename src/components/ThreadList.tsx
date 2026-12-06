@@ -10,6 +10,7 @@ interface Props {
   readonly accountLabels: ReadonlyMap<string, string> | null
   readonly onOpen: (thread: Thread) => void
   readonly drafts: boolean
+  readonly snoozed: boolean
   readonly onToggleRead: (thread: Thread) => void
   readonly more: { readonly loading: boolean; readonly onMore: () => void } | null
 }
@@ -36,7 +37,7 @@ const More = ({ loading, onMore }: { readonly loading: boolean; readonly onMore:
   )
 }
 
-export const ThreadList = ({ threads, cursor, accountLabels, onOpen, drafts, onToggleRead, more }: Props) => {
+export const ThreadList = ({ threads, cursor, accountLabels, onOpen, drafts, snoozed, onToggleRead, more }: Props) => {
   const current = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
@@ -49,8 +50,14 @@ export const ThreadList = ({ threads, cursor, accountLabels, onOpen, drafts, onT
         {threads.map((thread, index) => {
           const last = thread.messages[thread.messages.length - 1]
           const sender = thread.messages.findLast((message) => !message.mine)
-          const shown = drafts && thread.draft ? { body: thread.draft.body, at: thread.draft.at } : { body: last?.body ?? '', at: last?.at ?? 0 }
-          const tag = thread.draft && !drafts ? 'Draft' : thread.tag && thread.tag !== CONVERSATION ? thread.tag : ''
+          const shown = drafts && thread.draft
+            ? { body: thread.draft.body, at: thread.draft.at }
+            : { body: last?.body ?? '', at: snoozed && thread.snoozedUntil !== undefined ? thread.snoozedUntil : last?.at ?? 0 }
+          const tag = thread.draft && !drafts
+            ? 'Draft'
+            : thread.snoozedUntil !== undefined && !snoozed && !thread.inInbox
+              ? 'Snoozed'
+              : thread.tag && thread.tag !== CONVERSATION ? thread.tag : ''
           return (
             <li key={`${thread.account}:${thread.id}`}>
               <button
@@ -69,7 +76,7 @@ export const ThreadList = ({ threads, cursor, accountLabels, onOpen, drafts, onT
                   <span className="subject">{thread.subject}</span>
                   <span className="snippet">{snippet(shown.body)}</span>
                 </span>
-                <span className={tag === 'Draft' ? 'tag draft' : 'tag'}>{tag}</span>
+                <span className={tag === 'Draft' || tag === 'Snoozed' ? 'tag draft' : 'tag'}>{tag}</span>
                 {accountLabels && <span className="account">{accountLabels.get(thread.account) ?? ''}</span>}
                 <span className="when">{formatShort(shown.at)}</span>
               </button>

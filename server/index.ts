@@ -40,6 +40,7 @@ import { demoAccounts, demoMailbox } from './demo'
 import { gmailbox, PART_ID } from './gmail'
 import { rankContacts } from './contacts'
 import { logo } from './logos'
+import { forgetSnoozes, LONGEST_SNOOZE_MS, snooze, snoozedUntil, unsnooze, wakeSnoozes } from './snooze'
 import { conversationWatcher, waitsForTag, type Waiting } from './watch'
 import { agentsEnabled, mcp, mcpMoved, setAgentsEnabled } from './mcp'
 import { cancelSignIn, finishSignIn, forget, googleClient, revoke, signInStarted, signInUrl } from './google'
@@ -179,7 +180,13 @@ const check = (request: Request, access: Access): void => {
 const forPage = (thread: Thread): Thread => {
   const original = thread.messages.some((message) => message.html) ? originalPass(thread.account, thread.id) : undefined
   const logos = thread.messages.some((message) => message.logo) ? logoPass() : undefined
-  return { ...thread, ...(original ? { originalPass: original } : {}), ...(logos ? { logoPass: logos } : {}) }
+  const until = snoozedUntil(thread.account, thread.id)
+  return {
+    ...thread,
+    ...(original ? { originalPass: original } : {}),
+    ...(logos ? { logoPass: logos } : {}),
+    ...(until !== undefined ? { snoozedUntil: until } : {}),
+  }
 }
 
 type Handler = (request: Request, url: URL) => Promise<Response> | Response
@@ -416,7 +423,7 @@ const tagInBackground = (threads: readonly Thread[]): void => {
   }
 }
 
-const VIEWS: readonly View[] = ['inbox', 'spam', 'sent', 'drafts']
+const VIEWS: readonly View[] = ['inbox', 'spam', 'sent', 'drafts', 'snoozed']
 const ACTIONS: readonly ThreadAction[] = ['archive', 'spam', 'inbox', 'read', 'unread']
 const UNSUBSCRIBE_VIA: readonly Unsubscribe['via'][] = ['post', 'mail', 'web']
 
@@ -507,11 +514,15 @@ const listen = (hostname: string, port: number) => Bun.serve({
             : [],
         )
         failed.push(...loaded.flatMap((list) => (list.problem ? [list.problem] : [])))
-        const threads = loaded.flatMap((list) => list.threads).toSorted((a, b) => lastAt(b) - lastAt(a))
+        const threads = loaded.flatMap((list) => list.threads).map(forPage).toSorted(
+          view === 'snoozed' && query === ''
+            ? (a, b) => (a.snoozedUntil ?? 0) - (b.snoozedUntil ?? 0)
+            : (a, b) => lastAt(b) - lastAt(a),
+        )
         if (view === 'inbox' && query === '') tagInBackground(threads)
 
         const list: ThreadList = {
-          threads: threads.map(forPage),
+          threads,
           unread: loaded.reduce((sum, each) => sum + each.unread, 0),
           ...(loaded.some((each) => each.more) ? { more: true } : {}),
           ...(failed.length > 0 ? { problem: failed.join(' ') } : {}),
@@ -587,7 +598,27 @@ const listen = (hostname: string, port: number) => Bun.serve({
         const fields = await body(request)
         const action = ACTIONS.find((candidate) => candidate === fields.action)
         if (!action) throw new Refusal('Unknown action.', 400)
-        await mailbox.act(knownAccount(text(fields, 'account')), threadId(fields), action)
+        const account = knownAccount(text(fields, 'account'))
+        const id = threadId(fields)
+        await mailbox.act(account, id, action)
+        if (action === 'inbox' || action === 'spam') unsnooze(account, id)
+        watchSoon()
+        return json({ ok: true })
+      }),
+    },
+
+    '/api/snooze': {
+      POST: api(async (request) => {
+        const fields = await body(request)
+        const account = knownAccount(text(fields, 'account'))
+        const until = fields.until
+        if (typeof until !== 'number' || !Number.isInteger(until) || until <= Date.now() || until > Date.now() + LONGEST_SNOOZE_MS) {
+          throw new Refusal('Pick a time within the next year.', 400)
+        }
+        const thread = await mailbox.thread(account, threadId(fields))
+        if (!thread) throw new Refusal('Thread not found.', 404)
+        if (thread.inInbox) await mailbox.act(account, thread.id, 'archive')
+        snooze(account, thread, until)
         watchSoon()
         return json({ ok: true })
       }),
@@ -740,6 +771,7 @@ const listen = (hostname: string, port: number) => Bun.serve({
           db.run('DELETE FROM accounts WHERE id = ?', [id])
           db.run('DELETE FROM threads WHERE account = ?', [id])
           db.run('DELETE FROM ai WHERE account = ?', [id])
+          forgetSnoozes(id)
           forgetSignature(id)
         })()
         return json({ app: await state(), revoked, credentialsRemoved })
@@ -829,6 +861,13 @@ const listenForAgents = (): void => {
   }
 }
 listenForAgents()
+
+const WAKE_EVERY_MS = 60_000
+const wake = async (): Promise<void> => {
+  if (await wakeSnoozes(mailbox, accounts().map((account) => account.id))) watchSoon()
+}
+void wake()
+setInterval(() => void wake(), WAKE_EVERY_MS).unref()
 
 export { openTicket }
 

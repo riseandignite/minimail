@@ -1,5 +1,6 @@
 import { PAGE_SIZE, type Attachment, type DraftContent, type Message, type Thread, type ThreadAction, type ThreadList, type Unsubscribe, type View } from '../shared/types'
 import { accountRow, aiRow, db } from './db'
+import { snoozesOf } from './snooze'
 import { MailLimit, LIMITED_BODY } from './mailLimits'
 import { logoDomain } from './logos'
 import { gmail, GmailError, gmailUpload } from './google'
@@ -550,7 +551,7 @@ const mapLimit = async <T, R>(items: readonly T[], limit: number, task: (item: T
   return results
 }
 
-const LABEL: Readonly<Record<View, string>> = { inbox: 'INBOX', spam: 'SPAM', sent: 'SENT', drafts: 'DRAFT' }
+const LABEL: Readonly<Record<Exclude<View, 'snoozed'>, string>> = { inbox: 'INBOX', spam: 'SPAM', sent: 'SENT', drafts: 'DRAFT' }
 
 const CHANGES: Readonly<Record<ThreadAction, { addLabelIds: string[]; removeLabelIds: string[] }>> = {
   archive: { addLabelIds: [], removeLabelIds: ['INBOX'] },
@@ -605,11 +606,22 @@ const searchCache = (account: string, query: string, limit: number): StoredThrea
     .slice(0, limit)
 }
 
+const listSnoozed = async (account: string): Promise<ThreadList> => {
+  const [read, inbox] = await Promise.all([
+    mapLimit(snoozesOf(account), 8, (entry) => current(account, entry.thread).catch(() => null)),
+    gmail<{ threadsUnread?: number }>(account, '/labels/INBOX'),
+  ])
+  const stored = read.flatMap((thread) => (thread && !trashed(thread) ? [thread] : []))
+  await withDraftIds(account, stored)
+  return { threads: stored.map((thread) => toThread(account, thread)), unread: inbox.threadsUnread ?? 0 }
+}
+
 export const gmailbox: Mailbox = {
   async list(account, view, query, limit = PAGE_SIZE): Promise<ThreadList> {
+    if (view === 'snoozed' && query === '') return listSnoozed(account)
     const params = new URLSearchParams({ maxResults: String(limit) })
     if (query !== '') params.set('q', query)
-    else {
+    else if (view !== 'snoozed') {
       params.set('labelIds', LABEL[view])
       if (view === 'spam') params.set('includeSpamTrash', 'true')
     }

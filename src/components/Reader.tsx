@@ -3,7 +3,7 @@ import { disguisedHost, forwardText, segments, type Segment } from '../../shared
 import type { Attachment, Message, OutgoingFile, Thread, ThreadAction, Unsubscribe, Unsubscribed } from '../../shared/types'
 import { api, errorText, type Recipients } from '../api'
 import { defaultPeople, useDraftSaver, type DraftFields, type ReplyDraft, type SavedIn } from '../drafts'
-import { formatFull, formatSize, snippet } from '../format'
+import { formatAhead, formatFull, formatSize, snippet } from '../format'
 import { Avatar, NOT_VERIFIED, unverified } from './Sender'
 import { AddressInput } from './AddressInput'
 import { Files } from './Files'
@@ -22,6 +22,7 @@ interface Props {
   readonly onDraft: (draft: ReplyDraft | null) => void
   readonly onUnsubscribed: (done: Unsubscribed) => void
   readonly onForward: () => void
+  readonly onSnooze: () => void
 }
 
 type Summary = { status: 'idle' } | { status: 'loading' } | { status: 'done'; text: string }
@@ -51,11 +52,13 @@ const SummaryLines = ({ text }: { readonly text: string }) => (
   </div>
 )
 
-const toolsFor = (thread: Thread, onAct: Props['onAct']): Tool[] => {
+const toolsFor = (thread: Thread, onAct: Props['onAct'], onSnooze: () => void): Tool[] => {
   if (thread.inSpam) return [{ label: 'Not spam', onSelect: () => onAct('inbox') }]
-  if (!thread.inInbox) return [{ label: 'Move to inbox', onSelect: () => onAct('inbox') }]
+  const snooze = { label: thread.snoozedUntil === undefined ? 'Snooze' : `Snoozed until ${formatAhead(thread.snoozedUntil)}`, onSelect: onSnooze }
+  if (!thread.inInbox) return [{ label: 'Move to inbox', onSelect: () => onAct('inbox') }, snooze]
   return [
     { label: 'Archive', onSelect: () => onAct('archive') },
+    snooze,
     { label: 'Spam', onSelect: () => onAct('spam') },
     { label: 'Unread', onSelect: () => onAct('unread') },
   ]
@@ -190,7 +193,7 @@ const senderLine = (message: Message, accountLabel: string): string =>
     .filter((part) => part !== '')
     .join(' ')
 
-export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply, stored, onDraft, onUnsubscribed, onForward }: Props) => {
+export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply, stored, onDraft, onUnsubscribed, onForward, onSnooze }: Props) => {
   const last = thread.messages[thread.messages.length - 1]
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(last ? [last.id] : []))
   const [start] = useState(() => stored ?? fromThread(thread))
@@ -298,7 +301,7 @@ export const Reader = ({ thread, accountLabel, signature, header, onAct, onReply
 
   const how = thread.inSpam ? undefined : thread.unsubscribe
   const tools: Tool[] = [
-    ...toolsFor(thread, onAct),
+    ...toolsFor(thread, onAct, onSnooze),
     ...(how
       ? [{ label: unsubscribing ? 'Unsubscribing…' : 'Unsubscribe', title: WAYS[how.via](how.to), onSelect: () => void unsubscribe(how) }]
       : []),

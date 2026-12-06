@@ -16,9 +16,10 @@ const clock = (time: number): string =>
 
 export const formatShort = (time: number, now: number = Date.now()): string => {
   const days = daysBetween(time, now)
-  if (days <= 0) return clock(time)
+  if (days === 0) return clock(time)
   if (days === 1) return 'Yesterday'
-  if (days < 7) return new Date(time).toLocaleDateString([], { weekday: 'short' })
+  if (days === -1) return 'Tomorrow'
+  if (Math.abs(days) < 7) return new Date(time).toLocaleDateString([], { weekday: 'short' })
   return new Date(time).toLocaleDateString([], { month: 'short', day: 'numeric' })
 }
 
@@ -26,6 +27,14 @@ export const formatFull = (time: number, now: number = Date.now()): string => {
   const days = daysBetween(time, now)
   if (days <= 0) return clock(time)
   return `${formatShort(time, now)}, ${clock(time)}`
+}
+
+export const formatAhead = (time: number, now: number = Date.now()): string => {
+  const days = daysBetween(now, time)
+  if (days <= 0) return `today, ${clock(time)}`
+  if (days === 1) return `tomorrow, ${clock(time)}`
+  if (days < 7) return `${new Date(time).toLocaleDateString([], { weekday: 'long' })}, ${clock(time)}`
+  return `${new Date(time).toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${clock(time)}`
 }
 
 export const formatSize = (bytes: number): string => {

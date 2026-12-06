@@ -66,6 +66,7 @@ test('the API answers only with the key, which the link that opens Minimail give
     expect((await fetch(origin + '/api/state', { headers })).status).toBe(401)
     expect((await fetch(origin + '/api/threads', { headers })).status).toBe(401)
     expect((await fetch(origin + '/api/contacts', { headers })).status).toBe(401)
+    expect((await fetch(origin + '/api/snooze', { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: '{}' })).status).toBe(401)
     expect((await fetch(origin + '/api/attachment?' + new URLSearchParams({ account: owner, id: 't0', message: 't0-file', part: '1' }), { headers })).status).toBe(401)
     const sent = await fetch(origin + '/api/send', {
       method: 'POST', headers: { 'content-type': 'application/json', ...headers },

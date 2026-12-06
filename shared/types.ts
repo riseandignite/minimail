@@ -1,4 +1,4 @@
-export type View = 'inbox' | 'spam' | 'sent' | 'drafts'
+export type View = 'inbox' | 'spam' | 'sent' | 'drafts' | 'snoozed'
 
 export interface Account {
   readonly id: string
@@ -83,6 +83,7 @@ export interface Thread {
   readonly inSpam: boolean
   readonly tag?: string
   readonly draft?: DraftContent
+  readonly snoozedUntil?: number
   readonly unsubscribe?: Unsubscribe
   readonly originalPass?: string
   readonly logoPass?: string

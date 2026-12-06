@@ -49,6 +49,13 @@ db.exec(`
     summary TEXT,
     PRIMARY KEY (account, thread)
   );
+  CREATE TABLE IF NOT EXISTS snoozes (
+    account TEXT NOT NULL,
+    thread TEXT NOT NULL,
+    until INTEGER NOT NULL,
+    last TEXT NOT NULL,
+    PRIMARY KEY (account, thread)
+  );
   -- Senders' logos (logos.ts). A row without data records that a site has none.
   CREATE TABLE IF NOT EXISTS logos (
     domain TEXT PRIMARY KEY,

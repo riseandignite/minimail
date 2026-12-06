@@ -3,6 +3,7 @@ import { DEMO, aiRow, saveTag } from './db'
 import { ACCOUNTS, THREADS, type Thread as DemoThread } from './demoData'
 import { checkReplyTarget, checkUnsubscribe } from './mailbox'
 import { matchesQuery } from './search'
+import { snoozedUntil } from './snooze'
 import type { DraftToSave, FileToSend, Mailbox } from './mailbox'
 
 export const demoAccounts: readonly Account[] = ACCOUNTS.map(({ id, label, email }) => ({
@@ -107,7 +108,9 @@ const inView = (thread: Thread, view: View): boolean =>
       ? thread.inSpam
       : view === 'drafts'
         ? thread.draft !== undefined
-        : thread.messages.some((message) => message.mine)
+        : view === 'snoozed'
+          ? snoozedUntil(thread.account, thread.id) !== undefined
+          : thread.messages.some((message) => message.mine)
 
 const draftOf = (draft: DraftToSave, id: string): DraftContent => {
   const messageId = crypto.randomUUID()

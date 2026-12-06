@@ -13,6 +13,8 @@ you actually want.
 - one keyboard-driven inbox for all your gmail accounts.
 - reply to everyone on a thread, forward with attachments, drafts that save
   to gmail as you type, and ten seconds to undo a send.
+- snooze a thread, or have one you sent come back if nobody replies. it
+  returns while minimail is running, or the next time it starts.
 - summaries, reply drafts and tags from claude, with no api key.
 - the mac app counts unread conversations in the dock and notifies you of new
   ones, not of newsletters or receipts. this needs tagging on.

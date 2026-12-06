@@ -6,18 +6,21 @@ import { Header, type HeaderProps } from './components/Header'
 import { Help } from './components/Help'
 import { Reader } from './components/Reader'
 import { Settings } from './components/Settings'
+import { SnoozeMenu } from './components/SnoozeMenu'
 import { ThreadList } from './components/ThreadList'
 import { defaultPeople, isBlank, useDraftSaver, type ReplyDraft, type SavedIn } from './drafts'
 import { forgetContacts } from './contacts'
+import { formatAhead } from './format'
 import { emptyDraft, forwardDraft, type Draft, indexOf, initialState, listKey, reduce, savedDraft, withPending, type Fetching, type PendingAction, type Screen } from './store'
 
-const VIEWS: readonly View[] = ['inbox', 'spam', 'sent', 'drafts']
+const VIEWS: readonly View[] = ['inbox', 'spam', 'sent', 'drafts', 'snoozed']
 
 const EMPTY: Readonly<Record<View, string>> = {
   inbox: 'Inbox is clear.',
   spam: 'No spam.',
   sent: 'Nothing sent yet.',
   drafts: 'No drafts.',
+  snoozed: 'Nothing snoozed.',
 }
 
 const REFRESH_MS = 30_000
@@ -81,12 +84,17 @@ export const App = () => {
   const pending = useRef(new Map<string, PendingAction & { readonly done: number | null }>())
   const shownAt = useRef(0)
 
-  const sendAction = async (account: string, id: string, action: ThreadAction): Promise<void> => {
+  const sendAction = async (
+    account: string,
+    id: string,
+    action: ThreadAction,
+    run: () => Promise<unknown> = () => api.act(account, id, action),
+  ): Promise<void> => {
     const key = `${account}:${id}`
     const entry = { account, id, action, done: null }
     pending.current.set(key, entry)
     try {
-      await api.act(account, id, action)
+      await run()
     } finally {
       if (pending.current.get(key) === entry) pending.current.set(key, { ...entry, done: ++clock.current })
     }
@@ -336,6 +344,23 @@ export const App = () => {
     if (next) openFromReader(next)
   }
 
+  const [snoozing, setSnoozing] = useState<Thread | null>(null)
+
+  const snooze = (thread: Thread, until: number) => {
+    setSnoozing(null)
+    const next = screen.kind === 'thread' ? neighbor(thread, 1) : undefined
+    if (screen.kind === 'thread' && !next) back()
+    dispatch({ type: 'acted', account: thread.account, id: thread.id, action: 'archive' })
+    dispatch({
+      type: 'toast',
+      toast: { text: `Snoozed until ${formatAhead(until)}`, undo: { account: thread.account, id: thread.id, action: 'inbox' } },
+    })
+    void sendAction(thread.account, thread.id, 'archive', () => api.snooze(thread.account, thread.id, until))
+      .catch((error: unknown) => dispatch({ type: 'toast', toast: { text: `Not snoozed: ${errorText(error)}` } }))
+      .finally(() => void refresh())
+    if (next) openFromReader(next)
+  }
+
   const unsubscribed = (thread: Thread, done: Unsubscribed) => {
     const text =
       done.via === 'mail'
@@ -480,6 +505,8 @@ export const App = () => {
         '2': () => selectView('spam'),
         '3': () => selectView('sent'),
         '4': () => selectView('drafts'),
+        '5': () => selectView('snoozed'),
+        b: () => target && !target.inSpam && setSnoozing(target),
       }
       const handler = handlers[event.key]
       if (!handler) return
@@ -577,6 +604,7 @@ export const App = () => {
                   accountLabels={mixed ? new Map(accounts.map((account) => [account.id, account.label])) : null}
                   onOpen={open}
                   drafts={view === 'drafts' && !searching}
+                  snoozed={view === 'snoozed' && !searching}
                   onToggleRead={(thread) => void act(thread, thread.unread ? 'read' : 'unread')}
                   more={list.more === true && limit < MOST_LISTED ? { loading: growing === key, onMore: () => void loadMore() } : null}
                 />
@@ -603,6 +631,7 @@ export const App = () => {
           }}
           onUnsubscribed={(done) => unsubscribed(openThread, done)}
           onForward={() => void forward(openThread)}
+          onSnooze={() => setSnoozing(openThread)}
         />
       )}
 
@@ -620,6 +649,8 @@ export const App = () => {
       {screen.kind === 'settings' && <Settings app={app} header={header} onApp={setApp} />}
 
       {screen.kind === 'help' && <Help header={header} />}
+
+      {snoozing && <SnoozeMenu thread={snoozing} onChoose={(until) => snooze(snoozing, until)} onClose={() => setSnoozing(null)} />}
 
       {state.toast && (
         <p className="toast" role="status">
