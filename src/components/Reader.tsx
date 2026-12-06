@@ -57,7 +57,7 @@ const toolsFor = (thread: Thread, onAct: Props['onAct'], onSnooze: () => void): 
   const snooze = { label: thread.snoozedUntil === undefined ? 'Snooze' : `Snoozed until ${formatAhead(thread.snoozedUntil)}`, onSelect: onSnooze }
   if (!thread.inInbox) return [{ label: 'Move to inbox', onSelect: () => onAct('inbox') }, snooze]
   return [
-    { label: 'Archive', onSelect: () => onAct('archive'), strong: true },
+    { label: 'Archive', onSelect: () => onAct('archive') },
     snooze,
     { label: 'Spam', onSelect: () => onAct('spam') },
     { label: 'Unread', onSelect: () => onAct('unread') },
