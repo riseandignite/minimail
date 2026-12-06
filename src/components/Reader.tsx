@@ -5,6 +5,7 @@ import { api, errorText, type Recipients } from '../api'
 import { defaultPeople, useDraftSaver, type DraftFields, type ReplyDraft, type SavedIn } from '../drafts'
 import { formatFull, formatSize, snippet } from '../format'
 import { Avatar, NOT_VERIFIED, unverified } from './Sender'
+import { AddressInput } from './AddressInput'
 import { Files } from './Files'
 import { Grow } from './Grow'
 import { Signature } from './Signature'
@@ -176,15 +177,7 @@ const replyFields = (thread: Thread, draft: Omit<ReplyDraft, 'saved'>): DraftFie
 const PeopleField = ({ label, value, onChange }: { readonly label: string; readonly value: string; readonly onChange: (value: string) => void }) => (
   <label className="field">
     <span className="label">{label}</span>
-    <input
-      type="text"
-      inputMode="email"
-      autoCapitalize="off"
-      spellCheck={false}
-      autoComplete="off"
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
-    />
+    <AddressInput value={value} onChange={onChange} />
   </label>
 )
 

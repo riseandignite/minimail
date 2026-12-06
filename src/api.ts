@@ -1,6 +1,6 @@
 import { displayedReplyTarget } from '../shared/types'
 import type { DraftFields } from './drafts'
-import type { AccountRemoval, AppState, Attachment, OpenIn, OutgoingFile, SavedDraft, Thread, ThreadAction, ThreadList, Unsubscribe, Unsubscribed, View } from '../shared/types'
+import type { AccountRemoval, AppState, Attachment, Contact, OpenIn, OutgoingFile, SavedDraft, Thread, ThreadAction, ThreadList, Unsubscribe, Unsubscribed, View } from '../shared/types'
 
 export interface Recipients {
   readonly to: string
@@ -93,6 +93,7 @@ export const api = {
   saveSettings: (change: SettingsChange) => send<AppState>('/api/settings', change, 'PUT'),
   threads: (view: View, account: string, query: string) =>
     call<ThreadList>(`/api/threads?${new URLSearchParams({ view, account, q: query })}`),
+  contacts: () => call<{ contacts: Contact[] }>('/api/contacts'),
   act: (account: string, id: string, action: ThreadAction) =>
     send<{ ok: true }>('/api/threads/act', { account, id, action }),
   send: (mail: DraftFields, draftId?: string) =>

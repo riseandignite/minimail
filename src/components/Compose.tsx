@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { Account } from '../../shared/types'
 import type { Draft } from '../store'
+import { AddressInput } from './AddressInput'
 import { Files } from './Files'
 import { Grow } from './Grow'
 import { Signature } from './Signature'
@@ -60,16 +61,11 @@ export const Compose = ({ draft, accounts, header, onChange, onSend, onDiscard }
         </div>
         <div className="field">
           <label className="label" htmlFor="compose-to">To</label>
-          <input
+          <AddressInput
             id="compose-to"
             autoFocus
-            type="text"
-            inputMode="email"
-            autoCapitalize="off"
-            spellCheck={false}
-            autoComplete="off"
             value={draft.to}
-            onChange={(event) => onChange({ ...draft, to: event.target.value })}
+            onChange={(to) => onChange({ ...draft, to })}
           />
           {!copies && (
             <button type="button" className="faint" onClick={() => setCopies(true)}>
@@ -81,15 +77,10 @@ export const Compose = ({ draft, accounts, header, onChange, onSend, onDiscard }
           (['cc', 'bcc'] as const).map((field) => (
             <label key={field} className="field">
               <span className="label">{field === 'cc' ? 'Cc' : 'Bcc'}</span>
-              <input
+              <AddressInput
                 autoFocus={field === 'cc'}
-                type="text"
-                inputMode="email"
-                autoCapitalize="off"
-                spellCheck={false}
-                autoComplete="off"
                 value={draft[field]}
-                onChange={(event) => onChange({ ...draft, [field]: event.target.value })}
+                onChange={(next) => onChange({ ...draft, [field]: next })}
               />
             </label>
           ))}

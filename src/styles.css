@@ -588,9 +588,49 @@ img.avatar {
 }
 
 .field {
+  position: relative;
   display: flex;
   align-items: baseline;
   gap: 14px;
+}
+
+.suggestions {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 76px;
+  z-index: 2;
+  min-width: 260px;
+  max-width: calc(100% - 76px);
+  list-style: none;
+  padding: 4px;
+  border-radius: 7px;
+  background: var(--paper);
+  box-shadow: 0 0 0 1px var(--tint), 0 6px 20px rgb(0 0 0 / 0.12);
+}
+
+.suggestions li {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.suggestions li[aria-selected='true'] {
+  background: var(--tint);
+}
+
+.suggestions .who {
+  flex: none;
+}
+
+.suggestions .faint {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .field .label {

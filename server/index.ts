@@ -7,6 +7,7 @@ import {
   TAGS,
   type Account,
   type AppState,
+  type Contact,
   type OpenIn,
   type Thread,
   type ThreadAction,
@@ -35,6 +36,7 @@ import {
 } from './db'
 import { demoAccounts, demoMailbox } from './demo'
 import { gmailbox, PART_ID } from './gmail'
+import { rankContacts } from './contacts'
 import { logo } from './logos'
 import { agentsEnabled, mcp, mcpMoved, setAgentsEnabled } from './mcp'
 import { cancelSignIn, finishSignIn, forget, googleClient, revoke, signInStarted, signInUrl } from './google'
@@ -194,6 +196,18 @@ const draftId = (fields: Record<string, unknown>): string | undefined => {
   const id = text(fields, 'draftId')
   if (!DRAFT_ID.test(id)) throw new Refusal('Unknown draft.', 400)
   return id
+}
+
+const CONTACTS_FOR_MS = 5 * 60_000
+let knownContacts: { readonly at: number; readonly list: Contact[] } | null = null
+
+const contacts = (): Contact[] => {
+  if (knownContacts && Date.now() - knownContacts.at < CONTACTS_FOR_MS) return knownContacts.list
+  const all = accounts()
+  const own = new Set(all.map((account) => account.email.toLowerCase()))
+  const list = rankContacts(all.flatMap((account) => mailbox.correspondence(account.id)), own)
+  knownContacts = { at: Date.now(), list }
+  return list
 }
 
 const dropDraft = async (account: string, id: string | undefined): Promise<void> => {
@@ -461,6 +475,8 @@ const listen = (hostname: string, port: number) => Bun.serve({
       }),
     },
 
+    '/api/contacts': { GET: api(async () => json({ contacts: contacts() })) },
+
     '/api/original': {
       GET: async (request) => {
         const url = new URL(request.url)
@@ -545,6 +561,7 @@ const listen = (hostname: string, port: number) => Bun.serve({
           body: signed(account, text(fields, 'body')),
           files: outgoingFiles(fields),
         })
+        knownContacts = null
         await dropDraft(account, draftId(fields))
         return json({ ok: true })
       }),
@@ -562,6 +579,7 @@ const listen = (hostname: string, port: number) => Bun.serve({
           outgoingFiles(fields),
           replyPeople(fields),
         )
+        knownContacts = null
         const drafted = draftId(fields)
         if (!drafted) return json(forPage(thread))
         await dropDraft(account, drafted)

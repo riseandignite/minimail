@@ -23,6 +23,11 @@ export interface Message {
   readonly attachments: readonly Attachment[]
 }
 
+export interface Contact {
+  readonly name: string
+  readonly email: string
+}
+
 export interface OutgoingFile {
   readonly name: string
   readonly type: string

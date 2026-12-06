@@ -65,6 +65,7 @@ test('the API answers only with the key, which the link that opens Minimail give
   for (const headers of [{}, { [KEY_HEADER]: 'x'.repeat(43) }] as Record<string, string>[]) {
     expect((await fetch(origin + '/api/state', { headers })).status).toBe(401)
     expect((await fetch(origin + '/api/threads', { headers })).status).toBe(401)
+    expect((await fetch(origin + '/api/contacts', { headers })).status).toBe(401)
     expect((await fetch(origin + '/api/attachment?' + new URLSearchParams({ account: owner, id: 't0', message: 't0-file', part: '1' }), { headers })).status).toBe(401)
     const sent = await fetch(origin + '/api/send', {
       method: 'POST', headers: { 'content-type': 'application/json', ...headers },

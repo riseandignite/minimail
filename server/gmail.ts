@@ -792,6 +792,22 @@ export const gmailbox: Mailbox = {
     }
   },
 
+  correspondence(account) {
+    return db
+      .query<{ json: string }, [string]>(`SELECT json FROM threads WHERE account = ? AND json LIKE '%"mine":true%'`)
+      .all(account)
+      .map(({ json }) =>
+        (JSON.parse(json) as StoredThread).messages.map((message) => ({
+          mine: message.mine,
+          name: message.from,
+          email: message.fromEmail,
+          to: message.to,
+          cc: message.cc ?? '',
+          at: message.at,
+        })),
+      )
+  },
+
   ownerName(account) {
     const row = db
       .query<{ json: string }, [string]>('SELECT json FROM threads WHERE account = ? LIMIT 200')

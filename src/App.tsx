@@ -8,6 +8,7 @@ import { Reader } from './components/Reader'
 import { Settings } from './components/Settings'
 import { ThreadList } from './components/ThreadList'
 import { defaultPeople, isBlank, useDraftSaver, type ReplyDraft, type SavedIn } from './drafts'
+import { forgetContacts } from './contacts'
 import { emptyDraft, forwardDraft, type Draft, indexOf, initialState, listKey, reduce, savedDraft, withPending, type Fetching, type PendingAction, type Screen } from './store'
 
 const VIEWS: readonly View[] = ['inbox', 'spam', 'sent', 'drafts']
@@ -365,6 +366,7 @@ export const App = () => {
         try {
           await api.send(mail, saved?.account === mail.account ? saved.id : undefined)
           if (saved && saved.account !== mail.account) void api.deleteDraft(saved.account, saved.id).catch(() => undefined)
+          forgetContacts()
           dispatch({ type: 'toast', toast: { text: 'Sent' } })
         } catch (error) {
           await restoreCompose(mail, saved)
@@ -403,6 +405,7 @@ export const App = () => {
         try {
           const updated = await api.reply(thread, body, files, people, saved?.id)
           if (stillOpen()) dispatch({ type: 'screen', screen: { kind: 'thread', thread: updated } })
+          forgetContacts()
           dispatch({ type: 'toast', toast: { text: 'Sent' } })
         } catch (error) {
           const changed = error instanceof ChangedReply ? error.thread : null

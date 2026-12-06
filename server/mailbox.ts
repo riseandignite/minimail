@@ -1,4 +1,5 @@
 import { displayedReplyTarget, type ReplyTarget } from '../shared/types'
+import type { Written } from './contacts'
 import type { SavedDraft, Thread, ThreadAction, ThreadList, Unsubscribe, View } from '../shared/types'
 
 export interface NewMail {
@@ -68,4 +69,5 @@ export interface Mailbox {
   saveDraft(account: string, draft: DraftToSave): Promise<SavedDraft>
   deleteDraft(account: string, id: string): Promise<void>
   ownerName(account: string): string | null
+  correspondence(account: string): readonly (readonly Written[])[]
 }

@@ -252,5 +252,20 @@ export const demoMailbox: Mailbox = {
       .filter((thread) => thread.messages.length > 0 || thread.draft !== undefined)
   },
 
+  correspondence(account) {
+    return threads
+      .filter((thread) => thread.account === account)
+      .map((thread) =>
+        thread.messages.map((message) => ({
+          mine: message.mine,
+          name: message.from,
+          email: message.address ?? '',
+          to: message.mine && thread.replyTo ? `${thread.who} <${thread.replyTo}>` : '',
+          cc: message.mine ? thread.replyCc ?? '' : '',
+          at: message.at,
+        })),
+      )
+  },
+
   ownerName: () => 'John',
 }
