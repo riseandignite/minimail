@@ -223,7 +223,7 @@ textarea:focus-visible {
   }
 
   .tools button:hover,
-  .thread-tools button:hover,
+  .thread-tools button:not(:disabled):hover,
   .reply-more > button:hover,
   .msg-head button:hover,
   .reply-actions button:not(:disabled):hover,
@@ -449,24 +449,49 @@ img.avatar {
 }
 
 .msg-head {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  grid-template-areas:
+    'avatar name when'
+    '. to actions';
   align-items: baseline;
-  gap: 0 5px;
+  column-gap: 7px;
 }
 
-.msg-head .avatar,
+.msg-head .avatar {
+  grid-area: avatar;
+  align-self: center;
+}
+
 .msg.folded .avatar {
   align-self: center;
   margin-right: 2px;
 }
 
 .msg-head .name {
+  grid-area: name;
   font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.msg-head .when {
+  grid-area: when;
+}
+
+.msg-head .actions {
+  grid-area: actions;
+  display: flex;
+  justify-content: flex-end;
+  gap: 14px;
+}
+
+.msg-head .when,
+.msg-head .actions {
+  justify-self: end;
+  padding-left: 16px;
 }
 
 .msg-head button {
-  margin-left: 7px;
   color: var(--soft);
 }
 
@@ -481,12 +506,9 @@ img.avatar {
 }
 
 .msg-head .to {
+  grid-area: to;
   color: var(--faint);
   overflow-wrap: anywhere;
-}
-
-.msg .when {
-  margin-left: auto;
 }
 
 .body {

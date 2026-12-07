@@ -410,18 +410,17 @@ export const Reader = ({ thread, accountLabel, signature, pictures, header, onAc
       <Header {...header} tools={toolsFor(thread, onAct, onSnooze)} />
       <article className="thread">
         <h1>{thread.subject}</h1>
-        {(summary.status === 'idle' || (how && !unsubscribeOnSender)) && (
+        {(summary.status !== 'done' || (how && !unsubscribeOnSender)) && (
           <div className="thread-tools">
-            {summary.status === 'idle' && (
-              <button type="button" onClick={() => void runSummary()}>
-                Summarize
+            {summary.status !== 'done' && (
+              <button type="button" disabled={summary.status === 'loading'} onClick={() => void runSummary()}>
+                {summary.status === 'loading' ? 'Summarizing…' : 'Summarize'}
               </button>
             )}
             {!unsubscribeOnSender && unsubscribeButton}
           </div>
         )}
         {unsubscribeProblem && <p className="problem">{unsubscribeProblem}</p>}
-        {summary.status === 'loading' && <p className="summary">Summarizing…</p>}
         {summary.status === 'done' && <SummaryLines text={summary.text} />}
 
         {thread.messages.map((message) =>
@@ -430,14 +429,16 @@ export const Reader = ({ thread, accountLabel, signature, pictures, header, onAc
               <div className="msg-head">
                 <Avatar name={message.from} logo={api.logoUrl(thread, message.logo)} />
                 <span className="name">{message.from}</span>
-                <span className="to">{senderLine(message, accountLabel)}</span>
-                {unsubscribeOnSender && message.id === fromSender.id && unsubscribeButton}
-                {message.html && (
-                  <button type="button" aria-pressed={original} onClick={toggleOriginal}>
-                    {original ? 'Text' : 'Original'}
-                  </button>
-                )}
                 <span className="when">{formatFull(message.at)}</span>
+                <span className="to">{senderLine(message, accountLabel)}</span>
+                <span className="actions">
+                  {unsubscribeOnSender && message.id === fromSender.id && unsubscribeButton}
+                  {message.html && (
+                    <button type="button" aria-pressed={original} onClick={toggleOriginal}>
+                      {original ? 'Text' : 'Original'}
+                    </button>
+                  )}
+                </span>
               </div>
               {showsOriginal(message) ? (
                 <Original
@@ -486,11 +487,13 @@ export const Reader = ({ thread, accountLabel, signature, pictures, header, onAc
                 from {accountLabel}
                 {!editingPeople && peopleLine(people) !== '' ? ` ${peopleLine(people)}` : ''}
               </span>
-              {!editingPeople && (
-                <button type="button" onClick={() => setEditingPeople(true)}>
-                  Change
-                </button>
-              )}
+              <span className="actions">
+                {!editingPeople && (
+                  <button type="button" onClick={() => setEditingPeople(true)}>
+                    Change
+                  </button>
+                )}
+              </span>
             </div>
             {editingPeople && (
               <div className="people">
