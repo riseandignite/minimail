@@ -160,11 +160,21 @@ const menu: ApplicationMenuItemConfig[] = [
     submenu: [
       { role: 'about' },
       { type: 'divider' },
+      { label: 'Settings…', action: 'settings', accelerator: ',' },
+      { type: 'divider' },
       { role: 'hide', accelerator: 'h' },
       { role: 'hideOthers' },
       { role: 'showAll' },
       { type: 'divider' },
       { role: 'quit', accelerator: 'q' },
+    ],
+  },
+  {
+    label: 'Mail',
+    submenu: [
+      { label: 'New Message', action: 'compose', accelerator: 'n' },
+      { label: 'Search', action: 'search', accelerator: 'f' },
+      { label: 'Commands…', action: 'commands', accelerator: 'k' },
     ],
   },
   {
@@ -201,7 +211,19 @@ const menu: ApplicationMenuItemConfig[] = [
       { role: 'bringAllToFront' },
     ],
   },
+  {
+    label: 'Help',
+    submenu: [{ label: 'Keyboard Shortcuts', action: 'help', accelerator: '/' }],
+  },
 ]
+
+const PAGE_COMMANDS: ReadonlySet<string> = new Set(['compose', 'search', 'commands', 'settings', 'help'])
+
+const askPage = (command: string): void => {
+  if (!mainWindow) return present()
+  mainWindow.show()
+  mainWindow.webview.executeJavascript(`window.dispatchEvent(new CustomEvent('minimail-command', { detail: ${JSON.stringify(command)} }))`)
+}
 
 ApplicationMenu.setApplicationMenu(menu)
 ApplicationMenu.on('application-menu-clicked', (event) => {
@@ -209,6 +231,7 @@ ApplicationMenu.on('application-menu-clicked', (event) => {
   if (action === 'reload') mainWindow?.webview.executeJavascript('location.reload()')
   if (action === 'show') showWindow()
   if (action === 'browser') openInBrowser()
+  if (PAGE_COMMANDS.has(action)) askPage(action)
 })
 
 if (!startedAtLogin()) present()

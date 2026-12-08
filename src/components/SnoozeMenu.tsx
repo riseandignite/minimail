@@ -4,7 +4,7 @@ import { formatAhead } from '../format'
 import { snoozeChoices } from '../snooze'
 
 interface Props {
-  readonly thread: Thread
+  readonly threads: readonly Thread[]
   readonly onChoose: (until: number) => void
   readonly onClose: () => void
 }
@@ -34,8 +34,13 @@ const besideWhatItSnoozes = (menu: HTMLElement): CSSProperties => {
   return placeMenu(anchor ?? null, { width: menu.offsetWidth, height: menu.offsetHeight }, { width: window.innerWidth, height: window.innerHeight })
 }
 
-export const SnoozeMenu = ({ thread, onChoose, onClose }: Props) => {
-  const waitingForReply = thread.messages.at(-1)?.mine === true
+const snoozeTitle = (count: number, waitingForReply: boolean): string => {
+  const what = waitingForReply ? 'Bring back if no reply by' : 'Snooze until'
+  return count > 1 ? `${what} (${count} conversations)` : what
+}
+
+export const SnoozeMenu = ({ threads, onChoose, onClose }: Props) => {
+  const waitingForReply = threads.every((thread) => thread.messages.at(-1)?.mine === true)
   const [choices] = useState(() => snoozeChoices(new Date(), waitingForReply))
   const first = useRef<HTMLButtonElement>(null)
   const menu = useRef<HTMLDivElement>(null)
@@ -62,7 +67,7 @@ export const SnoozeMenu = ({ thread, onChoose, onClose }: Props) => {
     <div ref={menu} className="snooze" style={place ?? undefined} role="dialog" aria-label="Snooze" onKeyDown={onKeyDown} onBlur={(event) => {
       if (!event.currentTarget.contains(event.relatedTarget)) onClose()
     }}>
-      <p className="faint">{waitingForReply ? 'Bring back if no reply by' : 'Snooze until'}</p>
+      <p className="faint">{snoozeTitle(threads.length, waitingForReply)}</p>
       {choices.map((choice, index) => (
         <button
           key={choice.label}

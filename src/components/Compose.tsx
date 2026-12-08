@@ -62,7 +62,7 @@ export const Compose = ({ draft, accounts, header, attaching, onChange, onSend, 
         toolsOnTop
         tools={[
           { label: 'Discard', onSelect: onDiscard },
-          { label: attaching ? 'Attaching…' : 'Send', onSelect: send, strong: ready },
+          { label: attaching ? 'Attaching…' : 'Send', keys: '⌘↵', onSelect: send, strong: ready },
         ]}
       />
       <form

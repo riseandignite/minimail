@@ -90,12 +90,29 @@ test('a forward carries the whole conversation, newest first, and the latest mes
   expect(fetching.attachments.map((file) => file.name)).toEqual(['second.pdf'])
 })
 
+const escapeFrom = (screen: 'list' | 'thread' | 'compose', change: Partial<Parameters<typeof escapeStep>[0]> = {}) =>
+  escapeStep({ screen, searching: false, selected: 0, typingIn: null, blankQuery: true, ...change })
+
 test('Escape leaves an open screen before it closes the search', () => {
-  expect(escapeStep('thread', true)).toBe('back')
-  expect(escapeStep('thread', false)).toBe('back')
-  expect(escapeStep('compose', true)).toBe('back')
-  expect(escapeStep('list', true)).toBe('closeSearch')
-  expect(escapeStep('list', false)).toBe('nothing')
+  expect(escapeFrom('thread', { searching: true })).toBe('back')
+  expect(escapeFrom('thread')).toBe('back')
+  expect(escapeFrom('compose', { searching: true })).toBe('back')
+  expect(escapeFrom('list', { searching: true })).toBe('closeSearch')
+  expect(escapeFrom('list')).toBe('nothing')
+})
+
+test('Escape in a reply only leaves the reply, and in Compose closes it', () => {
+  expect(escapeFrom('thread', { typingIn: 'field' })).toBe('leaveField')
+  expect(escapeFrom('compose', { typingIn: 'field' })).toBe('back')
+})
+
+test('Escape in the search box keeps the results until the box is empty', () => {
+  expect(escapeFrom('list', { searching: true, typingIn: 'search', blankQuery: false })).toBe('leaveField')
+  expect(escapeFrom('list', { searching: true, typingIn: 'search', blankQuery: true })).toBe('closeSearch')
+})
+
+test('Escape clears a selection before it closes the search', () => {
+  expect(escapeFrom('list', { searching: true, selected: 3 })).toBe('clearSelection')
 })
 
 test('search names the account it is limited to', () => {

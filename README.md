@@ -10,7 +10,9 @@ you actually want.
 
 ## what it does
 
-- one keyboard-driven inbox for all your gmail accounts.
+- one keyboard-driven inbox for all your gmail accounts. `⌘ k` finds any
+  command by name, `x` selects threads to archive or snooze together, and `z`
+  undoes the last change, then the one before.
 - reply to everyone on a thread, forward with attachments, drafts that save
   to gmail as you type, and ten seconds to undo a send.
 - snooze a thread, or have one you sent come back if nobody replies. it

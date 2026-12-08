@@ -5,9 +5,15 @@ import { CONVERSATION, type Thread } from '../../shared/types'
 import { formatShort, snippet } from '../format'
 import type { RowStatus } from '../store'
 
+export type Picking = 'one' | 'run'
+
+export const rowKey = (thread: Pick<Thread, 'account' | 'id'>): string => `${thread.account}:${thread.id}`
+
 interface Props {
   readonly threads: readonly Thread[]
   readonly cursor: number
+  readonly selected: ReadonlySet<string>
+  readonly onPick: (thread: Thread, how: Picking) => void
   readonly accountLabels: ReadonlyMap<string, string> | null
   readonly onOpen: (thread: Thread) => void
   readonly onPoint: (thread: Thread) => void
@@ -40,7 +46,9 @@ const More = ({ loading, onMore }: { readonly loading: boolean; readonly onMore:
   )
 }
 
-export const ThreadList = ({ threads, cursor, accountLabels, onOpen, onPoint, drafts, snoozed, outgoing, onToggleRead, more }: Props) => {
+const rowClass = (thread: Thread, picked: boolean): string => ['row', thread.unread ? 'unread' : '', picked ? 'picked' : ''].filter(Boolean).join(' ')
+
+export const ThreadList = ({ threads, cursor, selected, onPick, accountLabels, onOpen, onPoint, drafts, snoozed, outgoing, onToggleRead, more }: Props) => {
   const current = useRef<HTMLButtonElement>(null)
   const pointed = useRef(false)
   const pointer = useRef({ x: Number.NaN, y: Number.NaN })
@@ -76,20 +84,29 @@ export const ThreadList = ({ threads, cursor, accountLabels, onOpen, onPoint, dr
             : thread.snoozedUntil !== undefined && !snoozed && !thread.inInbox
               ? 'Snoozed'
               : thread.tag && thread.tag !== CONVERSATION ? thread.tag : ''
+          const picked = selected.has(rowKey(thread))
           return (
-            <li key={`${thread.account}:${thread.id}`}>
+            <li key={rowKey(thread)}>
               <button
                 type="button"
-                className={thread.unread ? 'row unread' : 'row'}
+                className={rowClass(thread, picked)}
+                aria-pressed={selected.size > 0 ? picked : undefined}
                 ref={index === cursor ? current : undefined}
                 aria-current={index === cursor ? 'true' : undefined}
                 onPointerMove={(event) => {
                   if (moved(event)) pointAt(thread, index)
                 }}
                 onFocus={() => pointAt(thread, index)}
-                onClick={() => onOpen(thread)}
+                onMouseDown={(event) => {
+                  if (event.shiftKey) event.preventDefault()
+                }}
+                onClick={(event) => {
+                  if (event.metaKey || event.ctrlKey) onPick(thread, 'one')
+                  else if (event.shiftKey) onPick(thread, 'run')
+                  else onOpen(thread)
+                }}
               >
-                <Avatar name={thread.who} logo={api.logoUrl(thread, sender?.logo)} />
+                {picked ? <span className="avatar check" aria-label="Selected">✓</span> : <Avatar name={thread.who} logo={api.logoUrl(thread, sender?.logo)} />}
                 <span className="who">
                   {thread.who}
                   {thread.messages.length > 1 && <span className="replies">{thread.messages.length}</span>}

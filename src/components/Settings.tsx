@@ -9,6 +9,8 @@ interface Props {
   readonly app: AppState
   readonly header: HeaderProps
   readonly onApp: (app: AppState) => void
+  readonly onClose: () => void
+  readonly onShortcuts: () => void
 }
 
 const AccountRow = ({ account, onApp, onRemove }: { readonly account: Account; readonly onApp: Props['onApp']; readonly onRemove: () => Promise<void> }) => {
@@ -192,7 +194,7 @@ const Switch = ({
   </div>
 )
 
-export const Settings = ({ app, header, onApp }: Props) => {
+export const Settings = ({ app, header, onApp, onClose, onShortcuts }: Props) => {
   const { accounts, settings } = app
   const [removal, setRemoval] = useState<(Omit<AccountRemoval, 'app'> & { email: string }) | null>(null)
   const [removeError, setRemoveError] = useState('')
@@ -221,7 +223,8 @@ export const Settings = ({ app, header, onApp }: Props) => {
 
   return (
     <>
-      <Header {...header} tools={[]} />
+      <Header {...header} tools={[{ label: 'Close', keys: 'Esc', onSelect: onClose }]} />
+      <h1 className="page-title">Settings</h1>
       <div className="settings">
 
         <section>
@@ -232,6 +235,16 @@ export const Settings = ({ app, header, onApp }: Props) => {
               tells the sender you opened the message, when, and roughly where you are.
             </p>
           </Switch>
+        </section>
+
+        <section>
+          <h2>Keyboard</h2>
+          <p>
+            Every action has a key. ⌘K finds any command by name and shows its key.{' '}
+            <button type="button" className="link" onClick={onShortcuts}>
+              All shortcuts
+            </button>
+          </p>
         </section>
 
         <section>

@@ -94,10 +94,13 @@ export const forwardDraft = (
 
 export interface Toast {
   readonly text: string
-  readonly undo?: { readonly account: string; readonly id: string; readonly action: ThreadAction }
+  readonly undo?: { readonly account: string; readonly id: string; readonly action: ThreadAction; readonly subject: string }
   readonly restore?: Draft
   readonly revert?: () => Promise<void>
+  readonly undone?: string
 }
+
+export const canUndo = (toast: Toast | null): toast is Toast => toast !== null && (toast.undo !== undefined || toast.restore !== undefined || toast.revert !== undefined)
 
 export interface State {
   readonly app: AppState | null
@@ -139,10 +142,23 @@ export const initialState = (): State => ({
   toast: null,
 })
 
-export type EscapeStep = 'back' | 'closeSearch' | 'nothing'
+export type EscapeStep = 'back' | 'closeSearch' | 'clearSelection' | 'leaveField' | 'nothing'
 
-export const escapeStep = (screen: Screen['kind'], searching: boolean): EscapeStep =>
-  screen !== 'list' ? 'back' : searching ? 'closeSearch' : 'nothing'
+export interface EscapeFrom {
+  readonly screen: Screen['kind']
+  readonly searching: boolean
+  readonly selected: number
+  readonly typingIn: 'search' | 'field' | null
+  readonly blankQuery: boolean
+}
+
+export const escapeStep = ({ screen, searching, selected, typingIn, blankQuery }: EscapeFrom): EscapeStep => {
+  if (typingIn === 'search') return blankQuery ? 'closeSearch' : 'leaveField'
+  if (typingIn === 'field' && screen !== 'compose') return 'leaveField'
+  if (screen !== 'list') return 'back'
+  if (selected > 0) return 'clearSelection'
+  return searching ? 'closeSearch' : 'nothing'
+}
 
 export const searchLabel = (scope: string | null): string => (scope === null ? 'Search all mail' : `Search ${scope}`)
 

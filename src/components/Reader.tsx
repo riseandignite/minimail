@@ -60,13 +60,13 @@ const SummaryLines = ({ text }: { readonly text: string }) => (
 
 const toolsFor = (thread: Thread, onAct: Props['onAct'], onSnooze: () => void): Tool[] => {
   if (thread.inSpam) return [{ label: 'Not spam', onSelect: () => onAct('inbox') }]
-  const snooze = { name: 'snooze', label: thread.snoozedUntil === undefined ? 'Snooze' : `Snoozed until ${formatAhead(thread.snoozedUntil)}`, onSelect: onSnooze }
+  const snooze = { name: 'snooze', label: thread.snoozedUntil === undefined ? 'Snooze' : `Snoozed until ${formatAhead(thread.snoozedUntil)}`, keys: 'B', onSelect: onSnooze }
   if (!thread.inInbox) return [{ label: 'Move to inbox', onSelect: () => onAct('inbox') }, snooze]
   return [
-    { label: 'Archive', onSelect: () => onAct('archive') },
+    { label: 'Archive', keys: 'E', onSelect: () => onAct('archive') },
     snooze,
-    { label: 'Spam', onSelect: () => onAct('spam') },
-    { label: 'Unread', onSelect: () => onAct('unread') },
+    { label: 'Spam', keys: '!', onSelect: () => onAct('spam') },
+    { label: 'Unread', keys: 'U', onSelect: () => onAct('unread') },
   ]
 }
 
@@ -454,7 +454,7 @@ export const Reader = ({ thread, accountLabel, signature, pictures, header, onAc
     </button>
   )
   const forwardButton = (
-    <button type="button" onClick={onForward}>
+    <button type="button" title="Forward (F)" onClick={onForward}>
       Forward
     </button>
   )
@@ -596,10 +596,10 @@ export const Reader = ({ thread, accountLabel, signature, pictures, header, onAc
               <Files files={files} disabled={frozen} onChange={setFiles} />
             </div>
             <div className="reply-actions">
-              <button type="submit" className="strong" disabled={blocked}>
+              <button type="submit" className="strong" title="Send (⌘↵)" disabled={blocked}>
                 {loadingFiles ? 'Attaching…' : 'Send'}
               </button>
-              <button type="button" onClick={() => void runDraft()} disabled={busy !== null || frozen}>
+              <button type="button" title="Write the full reply from your notes (⌘J)" onClick={() => void runDraft()} disabled={busy !== null || frozen}>
                 {busy === 'drafting' ? 'Drafting…' : 'Draft'}
               </button>
               {!note && <span className="hint">Jot a few words, then Draft writes the full reply.</span>}

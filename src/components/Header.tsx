@@ -4,6 +4,7 @@ export interface Tool {
   readonly label: string
   readonly name?: string
   readonly title?: string
+  readonly keys?: string
   readonly onSelect: () => void
   readonly strong?: boolean
 }
@@ -35,10 +36,11 @@ const UnreadCount = ({ unread }: { readonly unread: number }) => (
 
 const Views = ({ current, unread, onView }: HeaderProps) => (
   <nav className="views" aria-label="Mailboxes">
-    {VIEWS.map(({ id, label }) => (
+    {VIEWS.map(({ id, label }, index) => (
       <button
         key={id}
         type="button"
+        title={`${label} (${index + 1})`}
         aria-current={current === id ? 'page' : undefined}
         onClick={() => onView(id)}
       >
@@ -60,7 +62,7 @@ export const Header = ({ current, unread, onView, tools, toolsOnTop = false }: P
             type="button"
             className={tool.strong ? 'strong' : undefined}
             data-tool={tool.name}
-            title={tool.title}
+            title={tool.title ?? (tool.keys ? `${tool.label} (${tool.keys})` : undefined)}
             onClick={tool.onSelect}
           >
             {tool.label}

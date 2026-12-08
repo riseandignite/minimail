@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { MOST_LISTED, PAGE_SIZE, type AppState, type OutgoingFile, type Thread, type ThreadAction, type ThreadList as Listing, type Unsubscribed, type View } from '../shared/types'
 import { api, ChangedReply, errorText, Locked, Undone, type Hold, type Recipients } from './api'
+import type { Command } from './commands'
+import { CommandMenu } from './components/CommandMenu'
 import { Compose } from './components/Compose'
-import { Header, type HeaderProps } from './components/Header'
+import { Header, type HeaderProps, type Tool } from './components/Header'
 import { Help } from './components/Help'
 import { Reader } from './components/Reader'
 import { Settings } from './components/Settings'
 import { SnoozeMenu } from './components/SnoozeMenu'
-import { ThreadList } from './components/ThreadList'
+import { rowKey, ThreadList, type Picking } from './components/ThreadList'
 import { defaultPeople, isBlank, signedBody, useDraftSaver, type HandedDraft, type Outgoing, type ReplyDraft, type SavedIn } from './drafts'
 import { forgetContacts } from './contacts'
 import { formatAhead, named } from './format'
-import { emptyDraft, escapeStep, forwardDraft, isNewOutgoing, outgoingRows, withOutgoing, type Draft, indexOf, initialState, listKey, noMatchesText, reduce, savedDraft, searchLabel, withPending, type Fetching, type PendingAction, type Screen, type Toast } from './store'
+import { shortcutOf } from './keys'
+import { canUndo, emptyDraft, escapeStep, forwardDraft, isNewOutgoing, outgoingRows, withOutgoing, type Draft, indexOf, initialState, listKey, noMatchesText, reduce, savedDraft, searchLabel, withPending, type Fetching, type PendingAction, type Screen, type Toast } from './store'
 
 const VIEWS: readonly View[] = ['inbox', 'snoozed', 'drafts', 'sent', 'spam']
 
@@ -31,6 +34,21 @@ const REFRESH_WHILE_TAGGING_MS = 8_000
 const SEARCH_DELAY_MS = 250
 
 const DONE: ReadonlySet<ThreadAction> = new Set(['archive', 'spam', 'inbox'])
+const MOST_UNDOS = 20
+const LIST: Screen = { kind: 'list' }
+
+const depthOf = (entry: unknown): number =>
+  typeof entry === 'object' && entry !== null && 'depth' in entry && typeof entry.depth === 'number' ? entry.depth : 0
+
+const conversations = (count: number): string => (count === 1 ? '1 conversation' : `${count} conversations`)
+
+const UNDONE_BY: Readonly<Record<ThreadAction, (subject: string) => string>> = {
+  inbox: (subject) => `Moved ${named(subject)} back to the inbox`,
+  spam: (subject) => `Moved ${named(subject)} back to Spam`,
+  archive: (subject) => `Archived ${named(subject)} again`,
+  read: (subject) => `Marked ${named(subject)} read again`,
+  unread: (subject) => `Marked ${named(subject)} unread again`,
+}
 
 const isTyping = (target: EventTarget | null): boolean =>
   target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
@@ -69,6 +87,12 @@ export const App = () => {
   }
   const threads = withOutgoing((list?.threads ?? []).flatMap((thread) => notLeaving(thread) ?? []), state, outbound)
   const cursor = Math.min(state.cursor, Math.max(0, threads.length - 1))
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
+  const chosen = screen.kind === 'list' ? threads.filter((thread) => selected.has(rowKey(thread))) : []
+  const anchor = useRef<string | null>(null)
+  const [palette, setPalette] = useState(false)
+  const searchBox = useRef<HTMLInputElement | null>(null)
+  const focusSearch = useRef(false)
   const openThread = screen.kind === 'thread' ? screen.thread : undefined
   const labelOf = (id: string): string => accounts.find((account) => account.id === id)?.label ?? id
   const signatureOf = (id: string): string => accounts.find((account) => account.id === id)?.signature ?? ''
@@ -253,16 +277,21 @@ export const App = () => {
     [setApp],
   )
 
+  const screens = useRef<Screen[]>([LIST])
+
   useEffect(() => {
     void loadApp()
     if (location.hash === '#settings') {
       history.replaceState(null, '', location.pathname)
-      history.pushState(null, '')
+      screens.current = [LIST, { kind: 'settings' }]
+      history.pushState({ depth: 1 }, '')
       dispatch({ type: 'screen', screen: { kind: 'settings' } })
     }
     const onHash = () => {
       if (location.hash !== '#settings') return
-      history.replaceState(null, '', location.pathname)
+      if (latest.current.screen.kind === 'list') listScroll.current = window.scrollY
+      if (latest.current.screen.kind !== 'settings') screens.current.push({ kind: 'settings' })
+      history.replaceState({ depth: screens.current.length - 1 }, '', location.pathname)
       dispatch({ type: 'screen', screen: { kind: 'settings' } })
       window.scrollTo(0, 0)
       void loadApp()
@@ -305,29 +334,80 @@ export const App = () => {
     return () => clearTimeout(timer)
   }, [state.toast, heldToast])
 
+  const show = (next: Screen) => {
+    screens.current[screens.current.length - 1] = next
+    dispatch({ type: 'screen', screen: next })
+  }
+
   const go = (next: Screen) => {
-    if (latest.current.screen.kind === 'list') {
-      listScroll.current = window.scrollY
-      history.pushState(null, '')
+    const now = latest.current.screen
+    if (now.kind === next.kind) {
+      show(next)
+      window.scrollTo(0, 0)
+      return
     }
+    if (now.kind === 'list') listScroll.current = window.scrollY
+    screens.current.push(next)
+    history.pushState({ depth: screens.current.length - 1 }, '')
     dispatch({ type: 'screen', screen: next })
     window.scrollTo(0, 0)
   }
   const back = () => history.back()
+  const home = () => {
+    const depth = screens.current.length - 1
+    if (depth > 0) history.go(-depth)
+    else if (latest.current.screen.kind !== 'list') show(LIST)
+  }
 
   useEffect(() => {
-    const onPop = () => {
+    const onPop = (event: PopStateEvent) => {
       if (latest.current.screen.kind === 'compose') void composeSaver.flush()
-      dispatch({ type: 'screen', screen: { kind: 'list' } })
-      requestAnimationFrame(() => window.scrollTo(0, listScroll.current))
+      const depth = depthOf(event.state)
+      const kept = screens.current.slice(0, depth + 1)
+      screens.current = kept.length === depth + 1 ? kept : [LIST]
+      const shown = screens.current.at(-1) ?? LIST
+      const listed = shown.kind === 'thread' ? latest.current.list?.threads.find((thread) => rowKey(thread) === rowKey(shown.thread)) : undefined
+      dispatch({ type: 'screen', screen: listed ? { kind: 'thread', thread: listed } : shown })
+      if (shown.kind === 'list') requestAnimationFrame(() => window.scrollTo(0, listScroll.current))
+      else window.scrollTo(0, 0)
     }
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
   }, [])
 
+  useEffect(() => {
+    setSelected(new Set())
+    anchor.current = null
+  }, [key])
+
   const selectView = (next: View) => {
-    if (screen.kind !== 'list') back()
+    if (screen.kind !== 'list') home()
     dispatch({ type: 'view', view: next })
+  }
+
+  const findMail = () => {
+    focusSearch.current = true
+    if (latest.current.screen.kind !== 'list') home()
+    if (latest.current.query === null) dispatch({ type: 'query', query: '' })
+    else if (searchBox.current) {
+      focusSearch.current = false
+      searchBox.current.focus()
+      searchBox.current.select()
+    }
+  }
+
+  const pick = (thread: Thread, how: Picking) => {
+    const at = indexOf(threads, thread.account, thread.id)
+    const from = anchor.current === null ? -1 : threads.findIndex((each) => rowKey(each) === anchor.current)
+    anchor.current = rowKey(thread)
+    setSelected((was) => {
+      const next = new Set(was)
+      if (how === 'run' && from !== -1 && at !== -1) {
+        for (const each of threads.slice(Math.min(from, at), Math.max(from, at) + 1)) next.add(rowKey(each))
+      } else if (next.has(rowKey(thread))) next.delete(rowKey(thread))
+      else next.add(rowKey(thread))
+      return next
+    })
   }
 
   const stillSending = (thread: Thread): boolean => {
@@ -342,7 +422,7 @@ export const App = () => {
     if (done) {
       dispatch({
         type: 'toast',
-        toast: { text: done.text, undo: { account: thread.account, id: thread.id, action: done.undo } },
+        toast: { text: done.text, undo: { account: thread.account, id: thread.id, action: done.undo, subject: thread.subject } },
       })
     }
     try {
@@ -353,13 +433,29 @@ export const App = () => {
     void refresh()
   }
 
-  const undo = async () => {
-    const step = state.toast?.undo
-    const restore = state.toast?.restore
-    const revert = state.toast?.revert
+  const undos = useRef<readonly Toast[]>([])
+  useEffect(() => {
+    const toast = state.toast
+    if (canUndo(toast) && !undos.current.includes(toast)) undos.current = [...undos.current, toast].slice(-MOST_UNDOS)
+  }, [state.toast])
+
+  const undoLatest = () => {
+    if (outbox.current) undoSend()
+    else void undo(undos.current.at(-1))
+  }
+
+  const undo = async (toast: Toast | undefined) => {
+    if (!toast) {
+      dispatch({ type: 'toast', toast: { text: 'Nothing to undo.' } })
+      return
+    }
+    undos.current = undos.current.filter((each) => each !== toast)
+    const { undo: step, restore, revert } = toast
+    const undone = (text: string) => dispatch({ type: 'toast', toast: { text } })
+    const failed = (error: unknown) => dispatch({ type: 'toast', toast: { text: `Not undone: ${errorText(error)}` } })
     dispatch({ type: 'toast', toast: null })
     if (revert) {
-      await revert().catch((error: unknown) => dispatch({ type: 'toast', toast: { text: `Not undone: ${errorText(error)}` } }))
+      await revert().then(() => undone(toast.undone ?? 'Undone'), failed)
       void refresh()
       return
     }
@@ -371,7 +467,7 @@ export const App = () => {
       return
     }
     if (!step) return
-    await sendAction(step.account, step.id, step.action).catch(() => undefined)
+    await sendAction(step.account, step.id, step.action).then(() => undone(UNDONE_BY[step.action](step.subject)), failed)
     void refresh()
   }
 
@@ -451,12 +547,9 @@ export const App = () => {
     if (next) openRow(next)
   }
 
-  const [snoozing, setSnoozing] = useState<Thread | null>(null)
+  const [snoozing, setSnoozing] = useState<readonly Thread[] | null>(null)
 
-  const snooze = (thread: Thread, until: number) => {
-    setSnoozing(null)
-    const next = screen.kind === 'thread' ? neighbor(thread, 1) : undefined
-    if (screen.kind === 'thread' && !next) back()
+  const snoozeOne = (thread: Thread, until: number) => {
     dispatch({ type: 'acted', account: thread.account, id: thread.id, action: 'archive' })
     const request = sendAction(thread.account, thread.id, 'archive', () => api.snooze(thread.account, thread.id, until))
     const before = thread.snoozedUntil
@@ -469,11 +562,68 @@ export const App = () => {
         await sendAction(thread.account, thread.id, 'inbox', () => api.cancelSnooze(thread.account, thread.id, true))
       }
     }
-    dispatch({ type: 'toast', toast: { text: `Snoozed ${named(thread.subject)} until ${formatAhead(until)}`, revert } })
-    void request
-      .catch((error: unknown) => dispatch({ type: 'toast', toast: { text: `Not snoozed: ${errorText(error)}` } }))
+    return { request, revert }
+  }
+
+  const snooze = (many: readonly Thread[], until: number) => {
+    setSnoozing(null)
+    setSelected(new Set())
+    const only = many.length === 1 ? many[0] : undefined
+    const next = screen.kind === 'thread' && only ? neighbor(only, 1) : undefined
+    if (screen.kind === 'thread' && !next) back()
+    const done = many.map((thread) => snoozeOne(thread, until))
+    const what = only ? named(only.subject) : conversations(many.length)
+    dispatch({
+      type: 'toast',
+      toast: {
+        text: `Snoozed ${what} until ${formatAhead(until)}`,
+        revert: async () => void (await Promise.all(done.map((each) => each.revert()))),
+        undone: `Brought ${what} back`,
+      },
+    })
+    void Promise.allSettled(done.map((each) => each.request))
+      .then((results) => {
+        const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
+        if (!failure) return
+        const missed = results.filter((result) => result.status === 'rejected').length
+        const which = only ? '' : ` (${missed} of ${many.length})`
+        dispatch({ type: 'toast', toast: { text: `Not snoozed${which}: ${errorText(failure.reason)}` } })
+      })
       .finally(() => void refresh())
     if (next) openRow(next)
+  }
+
+  const performMany = (many: readonly Thread[], action: ThreadAction) => {
+    const fits = (thread: Thread): boolean =>
+      !isNewOutgoing(thread, outbound) && (action === 'archive' ? thread.inInbox : action === 'spam' ? !thread.inSpam : true)
+    const acting = many.filter(fits)
+    if (acting.length === 0) return
+    if (DONE.has(action)) setSelected(new Set())
+    for (const thread of acting) dispatch({ type: 'acted', account: thread.account, id: thread.id, action })
+    const requests = acting.map((thread) => sendAction(thread.account, thread.id, action))
+    const what = conversations(acting.length)
+    if (action === 'archive' || action === 'spam') {
+      const moveBack = async () => {
+        await Promise.allSettled(requests)
+        await Promise.all(acting.map((thread) => sendAction(thread.account, thread.id, 'inbox')))
+      }
+      dispatch({
+        type: 'toast',
+        toast: {
+          text: action === 'archive' ? `Archived ${what}` : `Moved ${what} to Spam`,
+          revert: moveBack,
+          undone: `Moved ${what} back to the inbox`,
+        },
+      })
+    }
+    void Promise.allSettled(requests)
+      .then((results) => {
+        const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
+        if (!failure) return
+        const missed = results.filter((result) => result.status === 'rejected').length
+        dispatch({ type: 'toast', toast: { text: `${missed} of ${acting.length} did not work: ${errorText(failure.reason)}` } })
+      })
+      .finally(() => void refresh())
   }
 
   const unsubscribed = (thread: Thread, done: Unsubscribed) => {
@@ -678,62 +828,162 @@ export const App = () => {
     }
   }, [])
 
+  const target = openThread ?? (screen.kind === 'list' ? threads[cursor] : undefined)
+  const many = chosen.length > 0 ? chosen : null
+  const onList = screen.kind === 'list'
+  const browsing = onList || screen.kind === 'thread'
+
+  const move = (offset: number) => {
+    if (onList) dispatch({ type: 'cursor', delta: offset, max: threads.length - 1 })
+    if (onList && offset > 0 && cursor === threads.length - 1 && canGrow) void loadMore()
+    const next = openThread && neighbor(openThread, offset)
+    if (next) openRow(next)
+  }
+
+  const extend = (offset: number) => {
+    if (!onList || !target) return
+    const next = threads[cursor + offset]
+    setSelected((was) => {
+      const grown = new Set(was).add(rowKey(target))
+      return next ? grown.add(rowKey(next)) : grown
+    })
+    anchor.current = rowKey(next ?? target)
+    move(offset)
+  }
+
+  const selectAll = () => {
+    setSelected(new Set(threads.map(rowKey)))
+    anchor.current = null
+  }
+
+  const snoozable = (thread: Thread): boolean => !thread.inSpam && thread.messages.length > 0 && !isNewOutgoing(thread, outbound)
+
+  const replyTo = (thread: Thread) => {
+    if (!openThread) openRow(thread)
+    requestAnimationFrame(() => document.getElementById('reply')?.focus())
+  }
+
+  const toggleRead = (thread: Thread) => {
+    if (onList && thread.unread) {
+      perform(thread, 'read')
+      dispatch({ type: 'cursor', delta: 1, max: threads.length - 1 })
+    } else perform(thread, 'unread')
+  }
+
+  const anyUnread = many?.some((thread) => thread.unread) === true
+
+  const forMany = (all: readonly Thread[]): Command[] => [
+    ...(all.some((thread) => thread.inInbox) ? [{ key: 'e', label: `Archive ${conversations(all.length)}`, run: () => performMany(all, 'archive') }] : []),
+    ...(all.every(snoozable) ? [{ key: 'b', label: `Snooze ${conversations(all.length)}`, run: () => setSnoozing(all) }] : []),
+    ...(all.some((thread) => !thread.inSpam) ? [{ key: '!', label: `Mark ${conversations(all.length)} as spam`, run: () => performMany(all, 'spam') }] : []),
+    { key: 'u', label: anyUnread ? `Mark ${conversations(all.length)} read` : `Mark ${conversations(all.length)} unread`, run: () => performMany(all, anyUnread ? 'read' : 'unread') },
+    { key: null, label: 'Clear selection', run: () => setSelected(new Set()) },
+  ]
+
+  const forOne = (thread: Thread): Command[] => [
+    ...(thread.inInbox ? [{ key: 'e', label: 'Archive', run: () => perform(thread, 'archive') }] : [{ key: null, label: 'Move to inbox', run: () => perform(thread, 'inbox') }]),
+    ...(snoozable(thread)
+      ? [{ key: 'b', label: thread.messages.at(-1)?.mine ? 'Bring back if no reply' : 'Snooze', run: () => !stillSending(thread) && setSnoozing([thread]) }]
+      : []),
+    ...(thread.inSpam ? [] : [{ key: '!', label: 'Mark as spam', run: () => perform(thread, 'spam') }]),
+    { key: 'u', label: onList && thread.unread ? 'Mark read' : 'Mark unread', run: () => toggleRead(thread) },
+    ...(thread.inSpam ? [] : [{ key: 'r', label: 'Reply', run: () => replyTo(thread) }]),
+    { key: 'f', label: 'Forward', run: () => void forward(thread) },
+  ]
+
+  const commands: readonly Command[] = [
+    ...(browsing
+      ? [
+          { key: 'j', label: 'Next conversation', run: () => move(1), unlisted: true },
+          { key: 'k', label: 'Previous conversation', run: () => move(-1), unlisted: true },
+        ]
+      : []),
+    ...(onList && target
+      ? [
+          { key: 'Enter', label: 'Open', run: () => openRow(target), unlisted: true },
+          { key: 'J', label: 'Select and go down', run: () => extend(1), unlisted: true },
+          { key: 'K', label: 'Select and go up', run: () => extend(-1), unlisted: true },
+          { key: 'x', label: selected.has(rowKey(target)) ? 'Deselect' : 'Select', run: () => pick(target, 'one') },
+        ]
+      : []),
+    ...(many ? forMany(many) : target ? forOne(target) : []),
+    ...(onList && threads.length > 0 ? [{ key: null, label: 'Select all', run: selectAll }] : []),
+    { key: 'z', label: 'Undo', run: undoLatest },
+    { key: 'c', label: 'Write', run: () => go({ kind: 'compose' }) },
+    { key: '/', label: 'Search', run: findMail },
+    { key: '1', label: 'Go to Inbox', run: () => selectView('inbox') },
+    { key: '2', label: 'Go to Snoozed', run: () => selectView('snoozed') },
+    { key: '3', label: 'Go to Drafts', run: () => selectView('drafts') },
+    { key: '4', label: 'Go to Sent', run: () => selectView('sent') },
+    { key: '5', label: 'Go to Spam', run: () => selectView('spam') },
+    { key: null, label: 'Settings', run: () => go({ kind: 'settings' }) },
+    { key: '?', label: 'Keyboard shortcuts', run: () => go({ kind: 'help' }) },
+  ]
+
+  const runCommand = (command: Command) => {
+    setPalette(false)
+    command.run()
+  }
+
   useEffect(() => {
+    const known = new Set(commands.flatMap((command) => (command.key ? [command.key] : [])))
     const onKey = (event: KeyboardEvent) => {
-      if (snoozing) return
-      if (event.key === 'Escape') {
-        if (isTyping(event.target)) (event.target as HTMLElement).blur()
-        const step = escapeStep(screen.kind, searching)
-        if (step === 'back') back()
-        else if (step === 'closeSearch') dispatch({ type: 'query', query: null })
+      if (snoozing || palette) return
+      const typing = isTyping(event.target)
+      const pressed = shortcutOf(event, known)
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
+        const step = pressed === 'k' ? () => setPalette(true) : typing ? null : pressed === 'z' ? undoLatest : pressed === 'a' && onList && threads.length > 0 ? selectAll : null
+        if (!step) return
+        event.preventDefault()
+        step()
         return
       }
-      if (isTyping(event.target) || event.metaKey || event.ctrlKey || event.altKey) return
+      if (event.key === 'Escape') {
+        if (event.defaultPrevented) return
+        const step = escapeStep({
+          screen: screen.kind,
+          searching,
+          selected: chosen.length,
+          typingIn: typing ? (event.target === searchBox.current ? 'search' : 'field') : null,
+          blankQuery: (query ?? '').trim() === '',
+        })
+        if (typing) (event.target as HTMLElement).blur()
+        if (step === 'back') back()
+        else if (step === 'closeSearch') dispatch({ type: 'query', query: null })
+        else if (step === 'clearSelection') setSelected(new Set())
+        return
+      }
+      if (typing || event.metaKey || event.ctrlKey || event.altKey) return
       if (event.key === 'Enter' && event.target === keyboardFocus.current && actsOnEnter(event.target)) return
-
-      const target = openThread ?? (screen.kind === 'list' ? threads[cursor] : undefined)
-      const move = (offset: number) => {
-        if (screen.kind === 'list') dispatch({ type: 'cursor', delta: offset, max: threads.length - 1 })
-        if (screen.kind === 'list' && offset > 0 && cursor === threads.length - 1 && canGrow) void loadMore()
-        const next = openThread && neighbor(openThread, offset)
-        if (next) openRow(next)
-      }
-      const handlers: Record<string, () => void> = {
-        j: () => move(1),
-        k: () => move(-1),
-        Enter: () => screen.kind === 'list' && target && openRow(target),
-        e: () => target?.inInbox && perform(target, 'archive'),
-        '!': () => target && !target.inSpam && perform(target, 'spam'),
-        u: () => {
-          if (!target) return
-          if (screen.kind === 'list' && target.unread) {
-            perform(target, 'read')
-            dispatch({ type: 'cursor', delta: 1, max: threads.length - 1 })
-          } else perform(target, 'unread')
-        },
-        r: () => document.getElementById('reply')?.focus(),
-        f: () => openThread && void forward(openThread),
-        c: () => go({ kind: 'compose' }),
-        '/': () => {
-          if (screen.kind !== 'list') back()
-          dispatch({ type: 'query', query: '' })
-        },
-        '?': () => go({ kind: 'help' }),
-        '1': () => selectView('inbox'),
-        '2': () => selectView('snoozed'),
-        '3': () => selectView('drafts'),
-        '4': () => selectView('sent'),
-        '5': () => selectView('spam'),
-        b: () => target && !target.inSpam && target.messages.length > 0 && !stillSending(target) && setSnoozing(target),
-      }
-      const handler = handlers[event.key]
-      if (!handler) return
+      const command = commands.find((each) => each.key === pressed)
+      if (!command) return
       event.preventDefault()
-      handler()
+      command.run()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   })
+
+  useEffect(() => {
+    const onCommand = (event: Event) => {
+      const asked = event instanceof CustomEvent ? event.detail : null
+      if (asked === 'compose') go({ kind: 'compose' })
+      else if (asked === 'search') findMail()
+      else if (asked === 'settings') go({ kind: 'settings' })
+      else if (asked === 'help') go({ kind: 'help' })
+      else if (asked === 'commands') setPalette(true)
+    }
+    window.addEventListener('minimail-command', onCommand)
+    return () => window.removeEventListener('minimail-command', onCommand)
+  })
+
+  const selectionTools = (all: readonly Thread[]): Tool[] => [
+    ...(all.some((thread) => thread.inInbox) ? [{ label: 'Archive', keys: 'E', onSelect: () => performMany(all, 'archive') }] : []),
+    ...(all.every(snoozable) ? [{ name: 'snooze', label: 'Snooze', keys: 'B', onSelect: () => setSnoozing(all) }] : []),
+    ...(all.some((thread) => !thread.inSpam) ? [{ label: 'Spam', keys: '!', onSelect: () => performMany(all, 'spam') }] : []),
+    { label: anyUnread ? 'Mark read' : 'Mark unread', keys: 'U', onSelect: () => performMany(all, anyUnread ? 'read' : 'unread') },
+    { label: 'Clear', keys: 'Esc', onSelect: () => setSelected(new Set()) },
+  ]
 
   const header: HeaderProps = {
     current: (screen.kind === 'list' || screen.kind === 'thread') && !searching ? view : null,
@@ -760,28 +1010,47 @@ export const App = () => {
         <>
           <Header
             {...header}
-            tools={[
-              {
-                label: searching ? 'Close search' : 'Search',
-                onSelect: () => dispatch({ type: 'query', query: searching ? null : '' }),
-              },
-              { label: 'Write', onSelect: () => go({ kind: 'compose' }) },
-              { label: 'Settings', onSelect: () => go({ kind: 'settings' }) },
+            tools={many ? selectionTools(many) : [
+              searching
+                ? { label: 'Close search', keys: 'Esc', onSelect: () => dispatch({ type: 'query', query: null }) }
+                : { label: 'Search', keys: '/', onSelect: findMail },
+              { label: 'Write', keys: 'C', onSelect: () => go({ kind: 'compose' }) },
+              { label: 'Settings', keys: '⌘K', title: 'Settings (⌘K finds every command)', onSelect: () => go({ kind: 'settings' }) },
             ]}
           />
-          {(searching || accounts.length > 1) && (
+          {(searching || accounts.length > 1 || many) && (
             <div className="sub">
-              {searching ? (
+              {searching && (
                 <input
-                  autoFocus
+                  ref={(input) => {
+                    searchBox.current = input
+                    if (!input || !focusSearch.current) return
+                    focusSearch.current = false
+                    input.focus()
+                    input.select()
+                  }}
                   className="search"
                   type="search"
                   placeholder={searchLabel(scope)}
                   aria-label={searchLabel(scope)}
                   value={query}
                   onChange={(event) => dispatch({ type: 'query', query: event.target.value })}
+                  onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing) return
+                    const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
+                    const hit = threads[cursor]
+                    if (step !== 0) dispatch({ type: 'cursor', delta: step, max: threads.length - 1 })
+                    else if (event.key === 'Enter' && hit) openRow(hit)
+                    else return
+                    event.preventDefault()
+                  }}
                 />
-              ) : (
+              )}
+              {many ? (
+                <span className="picked-count" role="status">
+                  {many.length} selected
+                </span>
+              ) : searching ? null : (
                 [{ id: 'all', label: 'All' }, ...accounts].map(({ id, label }) => (
                   <button
                     key={id}
@@ -814,6 +1083,8 @@ export const App = () => {
                 <ThreadList
                   threads={threads}
                   cursor={cursor}
+                  selected={selected}
+                  onPick={pick}
                   accountLabels={mixed ? new Map(accounts.map((account) => [account.id, account.label])) : null}
                   onOpen={openRow}
                   onPoint={point}
@@ -853,7 +1124,7 @@ export const App = () => {
           }}
           onUnsubscribed={(done) => unsubscribed(openThread, done)}
           onForward={() => void forward(openThread)}
-          onSnooze={() => setSnoozing(openThread)}
+          onSnooze={() => setSnoozing([openThread])}
         />
       )}
 
@@ -869,11 +1140,13 @@ export const App = () => {
         />
       )}
 
-      {screen.kind === 'settings' && <Settings app={app} header={header} onApp={setApp} />}
+      {screen.kind === 'settings' && <Settings app={app} header={header} onApp={setApp} onClose={back} onShortcuts={() => go({ kind: 'help' })} />}
 
-      {screen.kind === 'help' && <Help header={header} />}
+      {screen.kind === 'help' && <Help header={header} onClose={back} />}
 
-      {snoozing && <SnoozeMenu thread={snoozing} onChoose={(until) => snooze(snoozing, until)} onClose={() => setSnoozing(null)} />}
+      {snoozing && <SnoozeMenu threads={snoozing} onChoose={(until) => snooze(snoozing, until)} onClose={() => setSnoozing(null)} />}
+
+      {palette && <CommandMenu commands={commands} onRun={runCommand} onClose={() => setPalette(false)} />}
 
       {(outgoing || state.toast) && (
         <div
@@ -888,7 +1161,7 @@ export const App = () => {
           {outgoing && (
             <p className="toast" role="status">
               Sending…
-              <button type="button" onClick={undoSend}>
+              <button type="button" title="Undo (Z)" onClick={undoSend}>
                 Undo
               </button>
             </p>
@@ -897,7 +1170,7 @@ export const App = () => {
             <p className="toast" role="status">
               {state.toast.text}
               {(state.toast.undo || state.toast.restore || state.toast.revert) && (
-                <button type="button" onClick={() => void undo()}>
+                <button type="button" title="Undo (Z)" onClick={() => void undo(state.toast ?? undefined)}>
                   Undo
                 </button>
               )}
