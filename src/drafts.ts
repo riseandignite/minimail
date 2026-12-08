@@ -30,6 +30,23 @@ export interface ReplyDraft {
   readonly unsaved?: boolean
 }
 
+export interface Outgoing {
+  readonly id: string
+  readonly account: string
+  readonly replyingTo: Thread | null
+  readonly to: string
+  readonly subject: string
+  readonly body: string
+  readonly files: readonly OutgoingFile[]
+  readonly at: number
+  readonly phase: 'held' | 'sending' | 'sent' | 'failed'
+  readonly problem?: string
+  readonly sentAs?: Thread
+  readonly sentAt?: number
+}
+
+export const signedBody = (body: string, signature: string): string => (signature === '' ? body : `${body}\n\n-- \n${signature}`)
+
 export const defaultPeople = (thread: Thread): Recipients => ({ to: thread.replyTo ?? '', cc: thread.replyCc ?? '' })
 
 export const isBlank = (draft: DraftFields): boolean =>

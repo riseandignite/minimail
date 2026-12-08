@@ -1,5 +1,6 @@
 import { forwardText } from '../shared/links'
 import type { AppState, Attachment, Message, OutgoingFile, Thread, ThreadAction, ThreadList, View } from '../shared/types'
+import type { Outgoing } from './drafts'
 
 export type Screen =
   | { readonly kind: 'list' }
@@ -191,6 +192,73 @@ export const indexOf = (threads: readonly Thread[], account: string, id: string)
 
 const applyAction = (state: State, account: string, id: string, action: ThreadAction): ThreadList | null =>
   state.list && applyToList(state.list, state.view, state.query, account, id, action)
+
+const outgoingId = (mail: Outgoing): string => `outgoing:${mail.id}`
+
+export const isNewOutgoing = (thread: Thread, outgoing: readonly Outgoing[]): boolean =>
+  outgoing.some((mail) => mail.replyingTo === null && mail.account === thread.account && outgoingId(mail) === thread.id)
+
+const firstRecipient = (to: string): string => {
+  const first = to.split(',')[0]?.trim() ?? ''
+  const named = /^"?([^"<]*?)"?\s*<([^>]+)>$/.exec(first)
+  return named?.[1]?.trim() || named?.[2]?.trim() || first || 'No recipient'
+}
+
+const asMessage = (mail: Outgoing): Message => ({
+  id: outgoingId(mail),
+  from: 'You',
+  mine: true,
+  at: mail.at,
+  body: mail.body,
+  attachments: mail.files.map((file) => ({ part: '', name: file.name, size: file.size })),
+})
+
+const withReply = (thread: Thread, mail: Outgoing): Thread => {
+  if (!mail.sentAs) return { ...thread, messages: [...thread.messages, asMessage(mail)] }
+  return thread.messages.length >= mail.sentAs.messages.length ? thread : { ...thread, messages: mail.sentAs.messages }
+}
+
+const newThread = (mail: Outgoing): Thread => ({
+  id: outgoingId(mail),
+  account: mail.account,
+  subject: mail.subject.trim() || 'No subject',
+  who: firstRecipient(mail.to),
+  unread: false,
+  inInbox: false,
+  inSpam: false,
+  messages: [asMessage(mail)],
+})
+
+export const withOutgoing = (
+  threads: readonly Thread[],
+  where: Pick<State, 'view' | 'account' | 'query'>,
+  outgoing: readonly Outgoing[],
+): readonly Thread[] => {
+  if ((where.view !== 'inbox' && where.view !== 'sent') || (where.query?.trim() ?? '') !== '') return threads
+  return outgoing
+    .filter((mail) => where.account === 'all' || mail.account === where.account)
+    .reduce<readonly Thread[]>((shown, mail) => {
+      const at = mail.replyingTo ? indexOf(shown, mail.account, mail.replyingTo.id) : -1
+      const listed = shown[at]
+      const changed = listed
+        ? withReply(listed, mail)
+        : where.view !== 'sent'
+          ? null
+          : mail.replyingTo
+            ? withReply(mail.sentAs ?? mail.replyingTo, mail)
+            : newThread(mail)
+      return changed ? [changed, ...shown.filter((thread) => thread !== listed)] : shown
+    }, threads)
+}
+
+export type RowStatus = 'Sending…' | 'Not sent'
+
+export const outgoingRows = (outgoing: readonly Outgoing[]): ReadonlyMap<string, RowStatus> =>
+  new Map(
+    outgoing
+      .filter((mail) => mail.phase !== 'sent')
+      .map((mail) => [`${mail.account}:${mail.replyingTo?.id ?? outgoingId(mail)}`, mail.phase === 'failed' ? 'Not sent' : 'Sending…']),
+  )
 
 export interface PendingAction {
   readonly account: string

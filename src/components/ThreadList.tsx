@@ -3,6 +3,7 @@ import { Avatar } from './Sender'
 import { useEffect, useRef } from 'react'
 import { CONVERSATION, type Thread } from '../../shared/types'
 import { formatShort, snippet } from '../format'
+import type { RowStatus } from '../store'
 
 interface Props {
   readonly threads: readonly Thread[]
@@ -11,6 +12,7 @@ interface Props {
   readonly onOpen: (thread: Thread) => void
   readonly drafts: boolean
   readonly snoozed: boolean
+  readonly outgoing: ReadonlyMap<string, RowStatus>
   readonly onToggleRead: (thread: Thread) => void
   readonly more: { readonly loading: boolean; readonly onMore: () => void } | null
 }
@@ -37,7 +39,7 @@ const More = ({ loading, onMore }: { readonly loading: boolean; readonly onMore:
   )
 }
 
-export const ThreadList = ({ threads, cursor, accountLabels, onOpen, drafts, snoozed, onToggleRead, more }: Props) => {
+export const ThreadList = ({ threads, cursor, accountLabels, onOpen, drafts, snoozed, outgoing, onToggleRead, more }: Props) => {
   const current = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
@@ -78,7 +80,7 @@ export const ThreadList = ({ threads, cursor, accountLabels, onOpen, drafts, sno
                 </span>
                 <span className={tag === 'Draft' || tag === 'Snoozed' ? 'tag draft' : 'tag'}>{tag}</span>
                 {accountLabels && <span className="account">{accountLabels.get(thread.account) ?? ''}</span>}
-                <span className="when">{formatShort(shown.at)}</span>
+                <span className="when">{outgoing.get(`${thread.account}:${thread.id}`) ?? formatShort(shown.at)}</span>
               </button>
               <button
                 type="button"

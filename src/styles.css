@@ -535,6 +535,15 @@ img.avatar {
   text-align: left;
 }
 
+.msg.outgoing:not(.failed) .body,
+.msg.outgoing:not(.failed) .attached > span {
+  color: var(--soft);
+}
+
+.msg.outgoing .problem {
+  margin-top: 8px;
+}
+
 .attached .problem {
   flex-basis: 100%;
   margin: 0;

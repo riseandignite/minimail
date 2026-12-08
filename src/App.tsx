@@ -8,10 +8,10 @@ import { Reader } from './components/Reader'
 import { Settings } from './components/Settings'
 import { SnoozeMenu } from './components/SnoozeMenu'
 import { ThreadList } from './components/ThreadList'
-import { defaultPeople, isBlank, useDraftSaver, type ReplyDraft, type SavedIn } from './drafts'
+import { defaultPeople, isBlank, signedBody, useDraftSaver, type Outgoing, type ReplyDraft, type SavedIn } from './drafts'
 import { forgetContacts } from './contacts'
 import { formatAhead } from './format'
-import { emptyDraft, escapeStep, forwardDraft, type Draft, indexOf, initialState, listKey, noMatchesText, reduce, savedDraft, searchLabel, withPending, type Fetching, type PendingAction, type Screen, type Toast } from './store'
+import { emptyDraft, escapeStep, forwardDraft, isNewOutgoing, outgoingRows, withOutgoing, type Draft, indexOf, initialState, listKey, noMatchesText, reduce, savedDraft, searchLabel, withPending, type Fetching, type PendingAction, type Screen, type Toast } from './store'
 
 const VIEWS: readonly View[] = ['inbox', 'snoozed', 'drafts', 'sent', 'spam']
 
@@ -53,6 +53,14 @@ export const App = () => {
   const accounts = app?.accounts ?? []
   const searching = query !== null
   const key = listKey(state)
+  const [outbound, setOutbound] = useState<readonly Outgoing[]>([])
+  const afterFailure = useRef(new Map<string, { readonly edit: () => void; readonly retry: () => void }>())
+  const changeOutbound = (id: string, change: Partial<Pick<Outgoing, 'phase' | 'problem' | 'sentAs' | 'sentAt'>>) =>
+    setOutbound((shown) => shown.map((reply) => (reply.id === id ? { ...reply, ...change } : reply)))
+  const dropOutbound = (id: string) => {
+    afterFailure.current.delete(id)
+    setOutbound((shown) => shown.filter((reply) => reply.id !== id))
+  }
   const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set())
   const notLeaving = (thread: Thread): Thread | null => {
     if (!thread.draft?.id || !leaving.has(thread.draft.id)) return thread
@@ -60,10 +68,11 @@ export const App = () => {
     const { draft: _sent, ...rest } = thread
     return rest
   }
-  const threads = (list?.threads ?? []).flatMap((thread) => notLeaving(thread) ?? [])
+  const threads = withOutgoing((list?.threads ?? []).flatMap((thread) => notLeaving(thread) ?? []), state, outbound)
   const cursor = Math.min(state.cursor, Math.max(0, threads.length - 1))
   const openThread = screen.kind === 'thread' ? screen.thread : undefined
   const labelOf = (id: string): string => accounts.find((account) => account.id === id)?.label ?? id
+  const signatureOf = (id: string): string => accounts.find((account) => account.id === id)?.signature ?? ''
 
   const refreshAfterSave = () => {
     if (latest.current.screen.kind === 'list') void refreshRef.current()
@@ -97,7 +106,7 @@ export const App = () => {
     })
   }
 
-  const queueSend = (handed: Promise<SavedIn | null>, deliver: () => Promise<void>, undo: () => void) => {
+  const queueSend = (handed: Promise<SavedIn | null>, deliver: () => Promise<'release' | 'keep'>, undo: () => void) => {
     void handed.then(hold)
     const done = () => void handed.then(release)
     const before = outbox.current
@@ -113,7 +122,10 @@ export const App = () => {
         }
         void entry.deliver()
       }, UNDO_SEND_MS),
-      deliver: () => deliver().finally(done),
+      deliver: async () => {
+        const after = await deliver().catch(() => 'release' as const)
+        if (after === 'release') done()
+      },
       undo: () => {
         done()
         undo()
@@ -173,6 +185,7 @@ export const App = () => {
     if (listKey(latest.current) === askedKey) {
       shownAt.current = askedAt
       dispatch({ type: 'list', list: result, fresh: true })
+      if (!result.problem) setOutbound((shown) => shown.filter((mail) => mail.phase !== 'sent' || (mail.sentAt ?? 0) > askedAt))
     }
     if (asked.query === null) void prefetch(asked.account)
   }, [])
@@ -304,7 +317,14 @@ export const App = () => {
     dispatch({ type: 'view', view: next })
   }
 
+  const stillSending = (thread: Thread): boolean => {
+    if (!isNewOutgoing(thread, outbound)) return false
+    dispatch({ type: 'toast', toast: { text: 'This email is still being sent.' } })
+    return true
+  }
+
   const act = async (thread: Thread, action: ThreadAction, done?: { text: string; undo: ThreadAction }) => {
+    if (stillSending(thread)) return
     dispatch({ type: 'acted', account: thread.account, id: thread.id, action })
     if (done) {
       dispatch({
@@ -386,6 +406,7 @@ export const App = () => {
   }
 
   const open = (thread: Thread) => {
+    if (stillSending(thread)) return
     if (thread.messages.length === 0 && thread.draft) {
       void openSaved(thread)
       return
@@ -497,21 +518,34 @@ export const App = () => {
     const handed = composeSaver.handOff()
     dispatch({ type: 'draft', draft: emptyDraft(mail.account) })
     back()
+    const id = crypto.randomUUID()
+    setOutbound((shown) => [
+      ...shown,
+      { id, account: mail.account, replyingTo: null, to: mail.to, subject: mail.subject, body: signedBody(mail.body, signatureOf(mail.account)), files: mail.files, at: Date.now(), phase: 'held' },
+    ])
     queueSend(
       handed,
       async () => {
+        changeOutbound(id, { phase: 'sending' })
         const saved = await handed
         try {
           await api.send(mail, saved?.account === mail.account ? saved.id : undefined)
           if (saved && saved.account !== mail.account) void api.deleteDraft(saved.account, saved.id).catch(() => undefined)
+          changeOutbound(id, { phase: 'sent', sentAt: ++clock.current })
           forgetContacts()
           dispatch({ type: 'toast', toast: { text: 'Sent' } })
         } catch (error) {
+          dropOutbound(id)
           await restoreCompose(mail, saved, errorText(error))
         }
         await refresh()
+        return 'release'
       },
-      () => void handed.then((saved) => restoreCompose(mail, saved, null)),
+      () =>
+        void handed.then((saved) => {
+          dropOutbound(id)
+          return restoreCompose(mail, saved, null)
+        }),
     )
   }
 
@@ -552,29 +586,58 @@ export const App = () => {
       if (stillOpen()) dispatch({ type: 'screen', screen: { kind: 'thread', thread: shown } })
       else go({ kind: 'thread', thread: shown })
     }
+    const latestThread = (): Thread => {
+      const current = latest.current.screen
+      return current.kind === 'thread' && current.thread.account === thread.account && current.thread.id === thread.id ? current.thread : thread
+    }
+    const id = crypto.randomUUID()
+    setOutbound((shown) => [
+      ...shown,
+      { id, account: thread.account, replyingTo: thread, to: people.to, subject: thread.subject, body: signedBody(body, signatureOf(thread.account)), files, at: Date.now(), phase: 'held' },
+    ])
     queueSend(
       handed,
       async () => {
+        changeOutbound(id, { phase: 'sending' })
         const saved = await handed
         try {
           const updated = await api.reply(thread, body, files, people, saved?.id)
           if (stillOpen()) dispatch({ type: 'screen', screen: { kind: 'thread', thread: updated } })
+          changeOutbound(id, { phase: 'sent', sentAs: updated, sentAt: ++clock.current })
           forgetContacts()
           dispatch({ type: 'toast', toast: { text: 'Sent' } })
         } catch (error) {
-          const changed = error instanceof ChangedReply ? error.thread : null
-          restore(changed ?? thread, {
-            body,
-            files,
-            people: changed ? defaultPeople(changed) : people,
-            saved,
-            review: changed !== null,
-            note: `Not sent: ${errorText(error)}`,
+          const problem = `Not sent: ${errorText(error)}`
+          if (error instanceof ChangedReply) {
+            dropOutbound(id)
+            restore(error.thread, { body, files, people: defaultPeople(error.thread), saved, review: true, note: problem })
+            await refresh()
+            return 'release'
+          }
+          afterFailure.current.set(id, {
+            edit: () => {
+              dropOutbound(id)
+              release(saved)
+              restore(latestThread(), { body, files, people, saved, note: problem })
+            },
+            retry: () => {
+              dropOutbound(id)
+              sendReply(latestThread(), body, files, people, Promise.resolve(saved))
+            },
           })
+          changeOutbound(id, { phase: 'failed', problem })
+          if (!stillOpen()) go({ kind: 'thread', thread })
+          await refresh()
+          return 'keep'
         }
         await refresh()
+        return 'release'
       },
-      () => void handed.then((saved) => restore(thread, { body, files, people, saved })),
+      () =>
+        void handed.then((saved) => {
+          dropOutbound(id)
+          restore(latestThread(), { body, files, people, saved })
+        }),
     )
   }
 
@@ -640,7 +703,7 @@ export const App = () => {
         '3': () => selectView('drafts'),
         '4': () => selectView('sent'),
         '5': () => selectView('spam'),
-        b: () => target && !target.inSpam && target.messages.length > 0 && setSnoozing(target),
+        b: () => target && !target.inSpam && target.messages.length > 0 && !stillSending(target) && setSnoozing(target),
       }
       const handler = handlers[event.key]
       if (!handler) return
@@ -740,6 +803,7 @@ export const App = () => {
                   onOpen={open}
                   drafts={view === 'drafts' && !searching}
                   snoozed={view === 'snoozed' && !searching}
+                  outgoing={outgoingRows(outbound)}
                   onToggleRead={(thread) => void act(thread, thread.unread ? 'read' : 'unread')}
                   more={list.more === true && limit < MOST_LISTED ? { loading: growing === key, onMore: () => void loadMore() } : null}
                 />
@@ -754,11 +818,17 @@ export const App = () => {
           key={`${openThread.account}:${openThread.id}:${replyVersion}`}
           thread={notLeaving(openThread) ?? openThread}
           accountLabel={labelOf(openThread.account)}
-          signature={accounts.find((account) => account.id === openThread.account)?.signature ?? ''}
+          signature={signatureOf(openThread.account)}
           pictures={app.settings.pictures}
           header={header}
           onAct={(action) => perform(openThread, action)}
           onReply={(body, files, people, saved) => sendReply(openThread, body, files, people, saved)}
+          outgoing={outbound.filter(
+            (mail) => mail.phase !== 'sent' && mail.account === openThread.account && mail.replyingTo?.id === openThread.id,
+          )}
+          onUndo={undoSend}
+          onEdit={(id) => afterFailure.current.get(id)?.edit()}
+          onRetry={(id) => afterFailure.current.get(id)?.retry()}
           stored={replies.current.get(replyKey(openThread))}
           onDraft={(draft) => {
             if (draft) replies.current.set(replyKey(openThread), draft)

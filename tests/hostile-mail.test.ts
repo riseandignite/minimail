@@ -798,14 +798,14 @@ test('the list shows the name alone; an open thread shows the address and the wa
   const sender = first('spoof')
   const noop = () => {}
   const row = renderToStaticMarkup(createElement(ThreadList, {
-    threads: [thread, find('page')], cursor: 0, accountLabels: null, onOpen: noop, drafts: false, snoozed: false, onToggleRead: noop, more: null,
+    threads: [thread, find('page')], cursor: 0, accountLabels: null, onOpen: noop, drafts: false, snoozed: false, outgoing: new Map(), onToggleRead: noop, more: null,
   }))
   expect(row.match(/<span class="who">(.*?)<\/span>/)?.[1]).toBe('Alice &lt;alice@bank.example&gt;')
   expect(row.match(/<img/g)).toHaveLength(1)
   expect(row).toContain('src="/api/logo/shop.example"')
   const read = (messages: typeof thread.messages): string => renderToStaticMarkup(createElement(Reader, {
     thread: { ...thread, messages }, accountLabel: 'Me', signature: '', pictures: false,
-    header: { current: 'inbox', unread: 0, onView: noop }, onAct: noop, onReply: async () => {}, onUnsubscribed: noop, onForward: noop, onSnooze: noop, onDraft: noop,
+    header: { current: 'inbox', unread: 0, onView: noop }, onAct: noop, onReply: async () => {}, outgoing: [], onUndo: noop, onEdit: noop, onRetry: noop, onUnsubscribed: noop, onForward: noop, onSnooze: noop, onDraft: noop,
   }))
   expect(read([sender, first('honest')]).match(/class="msg folded"[^>]*>(.*?)<\/button>/s)?.[1]).toContain('(not verified)')
   const shown = read([first('honest'), sender])
@@ -865,7 +865,7 @@ test('unsubscribe is offered only by senders Gmail confirmed, and shows where it
   const noop = () => {}
   const page = renderToStaticMarkup(createElement(Reader, {
     thread: find('newsletter'), accountLabel: 'Me', signature: '', pictures: false,
-    header: { current: 'inbox', unread: 0, onView: noop }, onAct: noop, onReply: async () => {}, onUnsubscribed: noop, onForward: noop, onSnooze: noop, onDraft: noop,
+    header: { current: 'inbox', unread: 0, onView: noop }, onAct: noop, onReply: async () => {}, outgoing: [], onUndo: noop, onEdit: noop, onRetry: noop, onUnsubscribed: noop, onForward: noop, onSnooze: noop, onDraft: noop,
   }))
   expect(page).toContain('title="Tells news.example to stop sending you this, then archives it.">Unsubscribe</button>')
   expect(page).not.toContain('secret-token')

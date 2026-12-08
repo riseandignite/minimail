@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { disguisedHost, forwardText, segments, type Segment } from '../../shared/links'
 import type { Attachment, Message, OutgoingFile, Thread, ThreadAction, Unsubscribe, Unsubscribed } from '../../shared/types'
 import { api, errorText, type Recipients } from '../api'
-import { defaultPeople, useDraftSaver, type DraftFields, type ReplyDraft, type SavedIn } from '../drafts'
+import { defaultPeople, useDraftSaver, type DraftFields, type Outgoing, type ReplyDraft, type SavedIn } from '../drafts'
 import { formatAhead, formatFull, formatSize, snippet } from '../format'
 import { Avatar, NOT_VERIFIED, unverified } from './Sender'
 import { AddressInput } from './AddressInput'
@@ -19,6 +19,10 @@ interface Props {
   readonly header: HeaderProps
   readonly onAct: (action: ThreadAction) => void
   readonly onReply: (body: string, files: readonly OutgoingFile[], people: Recipients, saved: Promise<SavedIn | null>) => void
+  readonly outgoing: readonly Outgoing[]
+  readonly onUndo: () => void
+  readonly onEdit: (id: string) => void
+  readonly onRetry: (id: string) => void
   readonly stored?: ReplyDraft
   readonly onDraft: (draft: ReplyDraft | null) => void
   readonly onUnsubscribed: (done: Unsubscribed) => void
@@ -253,6 +257,49 @@ const PeopleField = ({ id, label, value, autoFocus, onChange, onEnter }: PeopleF
 
 const focusOn = (id: string) => (): void => document.getElementById(id)?.focus()
 
+const keepsNothing = (): Promise<void> => Promise.resolve()
+
+interface SendingProps {
+  readonly reply: Outgoing
+  readonly accountLabel: string
+  readonly onUndo: () => void
+  readonly onEdit: () => void
+  readonly onRetry: () => void
+}
+
+const Sending = ({ reply, accountLabel, onUndo, onEdit, onRetry }: SendingProps) => (
+  <section className={`msg outgoing ${reply.phase}`} aria-live="polite">
+    <div className="msg-head">
+      <Avatar name="You" />
+      <span className="name">You</span>
+      <span className="when">{reply.phase === 'failed' ? 'Not sent' : 'Sending…'}</span>
+      <span className="to">from {accountLabel}</span>
+      <span className="actions">
+        {reply.phase === 'held' && (
+          <button type="button" onClick={onUndo}>
+            Undo
+          </button>
+        )}
+        {reply.phase === 'failed' && (
+          <>
+            <button type="button" onClick={onEdit}>
+              Edit
+            </button>
+            <button type="button" onClick={onRetry}>
+              Retry
+            </button>
+          </>
+        )}
+      </span>
+    </div>
+    <Body text={reply.body} />
+    {reply.files.length > 0 && (
+      <Attached attachments={reply.files.map((file) => ({ part: '', name: file.name, size: file.size }))} onSave={keepsNothing} />
+    )}
+    {reply.problem && <p className="problem">{reply.problem}</p>}
+  </section>
+)
+
 const senderLine = (message: Message, accountLabel: string): string =>
   [
     message.address && message.address !== message.from ? message.address : '',
@@ -262,7 +309,7 @@ const senderLine = (message: Message, accountLabel: string): string =>
     .filter((part) => part !== '')
     .join(' ')
 
-export const Reader = ({ thread, accountLabel, signature, pictures, header, onAct, onReply, stored, onDraft, onUnsubscribed, onForward, onSnooze }: Props) => {
+export const Reader = ({ thread, accountLabel, signature, pictures, header, onAct, onReply, outgoing, onUndo, onEdit, onRetry, stored, onDraft, onUnsubscribed, onForward, onSnooze }: Props) => {
   const last = thread.messages[thread.messages.length - 1]
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(last ? [last.id] : []))
   const [start] = useState(() => startFrom(thread, stored))
@@ -470,6 +517,17 @@ export const Reader = ({ thread, accountLabel, signature, pictures, header, onAc
             </button>
           ),
         )}
+
+        {outgoing.map((reply) => (
+          <Sending
+            key={reply.id}
+            reply={reply}
+            accountLabel={accountLabel}
+            onUndo={onUndo}
+            onEdit={() => onEdit(reply.id)}
+            onRetry={() => onRetry(reply.id)}
+          />
+        ))}
 
         {!thread.inSpam && (
           <form
