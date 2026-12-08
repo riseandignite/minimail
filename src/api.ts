@@ -13,6 +13,13 @@ export class ChangedReply extends Error {
 
 export class Locked extends Error {}
 
+export class Undone extends Error {}
+
+export interface Hold {
+  readonly id: string
+  readonly ms: number
+}
+
 const KEY_STORE = 'minimail:key'
 const STORES = [() => localStorage, () => sessionStorage]
 
@@ -71,6 +78,7 @@ const call = async <T>(path: string, init?: RequestInit): Promise<T> => {
   const data = (await response.json().catch(() => ({}))) as T & { error?: string; thread?: Thread }
   if (response.status === 401) throw new Locked(data.error ?? 'Minimail is locked in this browser.')
   if (response.status === 409 && data.thread) throw new ChangedReply(data.error ?? 'Review the changed recipients.', data.thread)
+  if (response.status === 410) throw new Undone(data.error ?? 'Not sent.')
   if (!response.ok) throw new Error(data.error ?? `The server said ${response.status}.`)
   return data
 }
@@ -99,8 +107,9 @@ export const api = {
   cancelSnooze: (account: string, id: string, inbox: boolean) => send<{ ok: true }>('/api/snooze/cancel', { account, id, inbox }),
   act: (account: string, id: string, action: ThreadAction) =>
     send<{ ok: true }>('/api/threads/act', { account, id, action }),
-  send: (mail: DraftFields, draftId?: string) =>
+  send: (mail: DraftFields, hold: Hold, draftId?: string) =>
     send<{ ok: true }>('/api/send', {
+      hold,
       account: mail.account,
       to: mail.to.trim(),
       cc: mail.cc.trim(),
@@ -110,8 +119,9 @@ export const api = {
       files: mail.files,
       ...(draftId ? { draftId } : {}),
     }),
-  reply: (thread: Thread, body: string, files: readonly OutgoingFile[], people: Recipients, draftId?: string) =>
+  reply: (thread: Thread, body: string, files: readonly OutgoingFile[], people: Recipients, hold: Hold, draftId?: string) =>
     send<Thread>('/api/reply', {
+      hold,
       account: thread.account,
       id: thread.id,
       body,
@@ -121,6 +131,7 @@ export const api = {
       ...(draftId ? { draftId } : {}),
       ...displayedReplyTarget(thread),
     }),
+  endHold: (id: string, ending: 'undo' | 'now') => send<{ undone: boolean }>('/api/held', { id, ending }),
   saveDraft: (draft: DraftFields, draftId?: string) =>
     send<SavedDraft>('/api/drafts', {
       account: draft.account,

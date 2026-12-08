@@ -1,6 +1,6 @@
 import { api } from '../api'
 import { Avatar } from './Sender'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type PointerEvent } from 'react'
 import { CONVERSATION, type Thread } from '../../shared/types'
 import { formatShort, snippet } from '../format'
 import type { RowStatus } from '../store'
@@ -10,6 +10,7 @@ interface Props {
   readonly cursor: number
   readonly accountLabels: ReadonlyMap<string, string> | null
   readonly onOpen: (thread: Thread) => void
+  readonly onPoint: (thread: Thread) => void
   readonly drafts: boolean
   readonly snoozed: boolean
   readonly outgoing: ReadonlyMap<string, RowStatus>
@@ -39,12 +40,27 @@ const More = ({ loading, onMore }: { readonly loading: boolean; readonly onMore:
   )
 }
 
-export const ThreadList = ({ threads, cursor, accountLabels, onOpen, drafts, snoozed, outgoing, onToggleRead, more }: Props) => {
+export const ThreadList = ({ threads, cursor, accountLabels, onOpen, onPoint, drafts, snoozed, outgoing, onToggleRead, more }: Props) => {
   const current = useRef<HTMLButtonElement>(null)
+  const pointed = useRef(false)
+  const pointer = useRef({ x: Number.NaN, y: Number.NaN })
 
   useEffect(() => {
-    current.current?.scrollIntoView({ block: 'nearest' })
+    if (pointed.current) pointed.current = false
+    else current.current?.scrollIntoView({ block: 'nearest' })
   }, [cursor])
+
+  const pointAt = (thread: Thread, index: number) => {
+    if (index === cursor) return
+    pointed.current = true
+    onPoint(thread)
+  }
+
+  const moved = (event: PointerEvent<HTMLButtonElement>): boolean => {
+    const was = pointer.current
+    pointer.current = { x: event.clientX, y: event.clientY }
+    return event.pointerType !== 'mouse' || was.x !== event.clientX || was.y !== event.clientY
+  }
 
   return (
     <>
@@ -67,6 +83,10 @@ export const ThreadList = ({ threads, cursor, accountLabels, onOpen, drafts, sno
                 className={thread.unread ? 'row unread' : 'row'}
                 ref={index === cursor ? current : undefined}
                 aria-current={index === cursor ? 'true' : undefined}
+                onPointerMove={(event) => {
+                  if (moved(event)) pointAt(thread, index)
+                }}
+                onFocus={() => pointAt(thread, index)}
                 onClick={() => onOpen(thread)}
               >
                 <Avatar name={thread.who} logo={api.logoUrl(thread, sender?.logo)} />

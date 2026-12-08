@@ -66,9 +66,14 @@ export const contentKey = (draft: DraftFields): string =>
     draft.files.map((file) => [file.name, file.size]),
   ])
 
+export interface HandedDraft {
+  readonly now: SavedIn | null
+  readonly settled: Promise<SavedIn | null>
+}
+
 export interface DraftSaver {
   readonly flush: () => Promise<SavedIn | null>
-  readonly handOff: () => Promise<SavedIn | null>
+  readonly handOff: () => HandedDraft
   readonly stop: () => Promise<SavedIn | null>
   readonly restart: (saved: SavedIn | null, content: DraftFields | null) => void
 }
@@ -155,29 +160,23 @@ export const useDraftSaver = (
     }
   }, [])
 
+  const stop = async (): Promise<SavedIn | null> => {
+    generation.current++
+    cancelTimer()
+    await chain.current
+    const was = saved.current
+    saved.current = null
+    savedKey.current = null
+    return was
+  }
+
   return {
     flush: async () => {
       if (!pausedRef.current) await run()
       return saved.current
     },
-    handOff: async () => {
-      const final = run(latest.current)
-      generation.current++
-      await final
-      const was = saved.current
-      saved.current = null
-      savedKey.current = null
-      return was
-    },
-    stop: async () => {
-      generation.current++
-      cancelTimer()
-      await chain.current
-      const was = saved.current
-      saved.current = null
-      savedKey.current = null
-      return was
-    },
+    handOff: () => ({ now: saved.current, settled: stop() }),
+    stop,
     restart: (next, current) => {
       generation.current++
       cancelTimer()

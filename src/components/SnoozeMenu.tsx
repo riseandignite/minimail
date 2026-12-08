@@ -12,12 +12,26 @@ interface Props {
 const EDGE = 8
 const GAP = 6
 
-const besideSnoozeButton = (menu: HTMLElement): CSSProperties | null => {
-  const button = document.querySelector('[data-tool="snooze"]')
-  if (!button) return null
-  const anchor = button.getBoundingClientRect()
-  const widest = window.innerWidth - menu.offsetWidth - EDGE
-  return { top: anchor.bottom + GAP, left: Math.max(EDGE, Math.min(anchor.left, widest)), marginLeft: 0 }
+const ANCHORS = ['[data-tool="snooze"]', '.row[aria-current="true"] .line']
+
+const onScreen = (box: DOMRect): boolean => box.bottom > 0 && box.top < window.innerHeight
+
+const within = (value: number, least: number, most: number): number => Math.max(least, Math.min(value, most))
+
+export const placeMenu = (anchor: DOMRect | null, menu: { width: number; height: number }, view: { width: number; height: number }): CSSProperties => {
+  const lowest = view.height - menu.height - EDGE
+  if (anchor === null) return { top: within(EDGE * 8, EDGE, lowest), left: within((view.width - menu.width) / 2, EDGE, view.width - menu.width - EDGE), marginLeft: 0 }
+  const below = anchor.bottom + GAP
+  const above = anchor.top - GAP - menu.height
+  const top = below <= lowest ? below : above >= EDGE ? above : within(below, EDGE, lowest)
+  return { top, left: within(anchor.left, EDGE, view.width - menu.width - EDGE), marginLeft: 0 }
+}
+
+const besideWhatItSnoozes = (menu: HTMLElement): CSSProperties => {
+  const anchor = ANCHORS.map((selector) => document.querySelector(selector)?.getBoundingClientRect()).find(
+    (box): box is DOMRect => box !== undefined && onScreen(box),
+  )
+  return placeMenu(anchor ?? null, { width: menu.offsetWidth, height: menu.offsetHeight }, { width: window.innerWidth, height: window.innerHeight })
 }
 
 export const SnoozeMenu = ({ thread, onChoose, onClose }: Props) => {
@@ -28,7 +42,7 @@ export const SnoozeMenu = ({ thread, onChoose, onClose }: Props) => {
   const [place, setPlace] = useState<CSSProperties | null>(null)
 
   useLayoutEffect(() => {
-    if (menu.current) setPlace(besideSnoozeButton(menu.current))
+    if (menu.current) setPlace(besideWhatItSnoozes(menu.current))
   }, [])
 
   useEffect(() => {
@@ -50,7 +64,13 @@ export const SnoozeMenu = ({ thread, onChoose, onClose }: Props) => {
     }}>
       <p className="faint">{waitingForReply ? 'Bring back if no reply by' : 'Snooze until'}</p>
       {choices.map((choice, index) => (
-        <button key={choice.label} ref={index === 0 ? first : undefined} type="button" onClick={() => onChoose(choice.until)}>
+        <button
+          key={choice.label}
+          ref={index === 0 ? first : undefined}
+          type="button"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => onChoose(choice.until)}
+        >
           <span className="key faint">{index + 1}</span>
           <span>{choice.label}</span>
           <span className="faint">{formatAhead(choice.until)}</span>

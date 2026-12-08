@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { addressProblem } from '../../shared/addresses'
 import { disguisedHost, forwardText, segments, type Segment } from '../../shared/links'
 import type { Attachment, Message, OutgoingFile, Thread, ThreadAction, Unsubscribe, Unsubscribed } from '../../shared/types'
 import { api, errorText, type Recipients } from '../api'
-import { defaultPeople, useDraftSaver, type DraftFields, type Outgoing, type ReplyDraft, type SavedIn } from '../drafts'
+import { defaultPeople, useDraftSaver, type DraftFields, type HandedDraft, type Outgoing, type ReplyDraft, type SavedIn } from '../drafts'
 import { formatAhead, formatFull, formatSize, snippet } from '../format'
 import { Avatar, NOT_VERIFIED, unverified } from './Sender'
 import { AddressInput } from './AddressInput'
@@ -18,7 +19,7 @@ interface Props {
   readonly pictures: boolean
   readonly header: HeaderProps
   readonly onAct: (action: ThreadAction) => void
-  readonly onReply: (body: string, files: readonly OutgoingFile[], people: Recipients, saved: Promise<SavedIn | null>) => void
+  readonly onReply: (body: string, files: readonly OutgoingFile[], people: Recipients, saved: HandedDraft) => void
   readonly outgoing: readonly Outgoing[]
   readonly onUndo: () => void
   readonly onEdit: (id: string) => void
@@ -411,6 +412,12 @@ export const Reader = ({ thread, accountLabel, signature, pictures, header, onAc
   const blocked = reply.trim() === '' || people.to.trim() === '' || busy !== null || reviewRecipients || loadingFiles || frozen
   const send = () => {
     if (blocked) return
+    const wrong = addressProblem(people.to, 'To') ?? addressProblem(people.cc, 'Cc')
+    if (wrong) {
+      setNote(wrong)
+      setEditingPeople(true)
+      return
+    }
     setNote(null)
     const saved = saver.handOff()
     savedRef.current = null
@@ -595,8 +602,9 @@ export const Reader = ({ thread, accountLabel, signature, pictures, header, onAc
               <button type="button" onClick={() => void runDraft()} disabled={busy !== null || frozen}>
                 {busy === 'drafting' ? 'Drafting…' : 'Draft'}
               </button>
-              <span className="hint">{note ?? 'Jot a few words, then Draft writes the full reply.'}</span>
+              {!note && <span className="hint">Jot a few words, then Draft writes the full reply.</span>}
             </div>
+            {note && <p className="problem note">{note}</p>}
           </form>
         )}
         {thread.inSpam && <div className="reply-more">{forwardButton}</div>}

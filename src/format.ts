@@ -51,3 +51,14 @@ export const formatSize = (bytes: number): string => {
 }
 
 export const snippet = (body: string): string => plainText(body).replace(/\s+/g, ' ').trim().slice(0, 160)
+
+const NAMED_MOST = 40
+
+export const named = (subject: string): string => {
+  const plain = subject.replace(/\s+/g, ' ').trim()
+  if (plain === '') return 'it'
+  if (plain.length <= NAMED_MOST) return `“${plain}”`
+  const cut = plain.slice(0, NAMED_MOST)
+  const space = cut.lastIndexOf(' ')
+  return `“${(space > NAMED_MOST / 2 ? cut.slice(0, space) : cut).replace(/[\s,.;:!?-]+$/, '')}…”`
+}

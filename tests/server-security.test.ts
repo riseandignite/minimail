@@ -402,3 +402,43 @@ test('demo mail never reaches the Claude login on this Mac', async () => {
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('sent mail waits out the undo time on the server, so closing the page does not lose it', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'minimail-held-'))
+  const demo = await start(dir, { MINIMAIL_DEMO: '1' })
+  try {
+    const post = (path: string, body: object) => fetch(demo.origin + '/api/' + path, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    })
+    const state = await (await fetch(demo.origin + '/api/state')).json() as AppState
+    const account = state.accounts[0]!.id
+    const sent = async (): Promise<string[]> =>
+      ((await (await fetch(demo.origin + '/api/threads?' + new URLSearchParams({ view: 'sent', account, q: '' }))).json()) as ThreadList)
+        .threads.map((thread) => thread.subject)
+    const mail = (subject: string, to = 'ana@example.com') => ({ account, to, cc: '', bcc: '', subject, body: 'Table for four.', files: [] })
+
+    const started = Date.now()
+    const refused = await post('send', { ...mail('Wrong address', 'ana@example.com, not-an-address'), hold: { id: crypto.randomUUID(), ms: 10_000 } })
+    expect(refused.status).toBe(400)
+    expect(Date.now() - started).toBeLessThan(5_000)
+
+    const undoneId = crypto.randomUUID()
+    const undone = post('send', { ...mail('Undone dinner'), hold: { id: undoneId, ms: 10_000 } })
+    await Bun.sleep(50)
+    expect(await (await post('held', { id: undoneId, ending: 'undo' })).json()).toEqual({ undone: true })
+    expect((await undone).status).toBe(410)
+
+    const keptId = crypto.randomUUID()
+    const kept = post('send', { ...mail('Kept dinner'), hold: { id: keptId, ms: 10_000 } })
+    await Bun.sleep(50)
+    expect(await sent()).not.toContain('Kept dinner')
+    expect(await (await post('held', { id: keptId, ending: 'now' })).json()).toEqual({ undone: false })
+    expect((await kept).status).toBe(200)
+    expect(await sent()).toContain('Kept dinner')
+    expect(await sent()).not.toContain('Undone dinner')
+  } finally {
+    demo.child.kill()
+    await demo.child.exited
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

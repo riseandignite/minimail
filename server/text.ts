@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { domainToASCII } from 'node:url'
+import { addressParts, splitAddresses } from '../shared/addresses'
 import { encodeLink } from '../shared/links'
 
 const LATIN_1 =
@@ -548,41 +549,15 @@ const honestDomain = (email: string): string => {
   return ascii === '' ? email : `${email.slice(0, at + 1)}${ascii}`
 }
 
-const splitAddresses = (raw: string): string[] => {
-  const parts: string[] = []
-  let from = 0
-  let quoted = false
-  let depth = 0
-  for (let index = 0; index < raw.length; index++) {
-    const char = raw[index]
-    if (char === '\\') index++
-    else if (char === '"') quoted = !quoted
-    else if (quoted) continue
-    else if (char === '<' || char === '(') depth++
-    else if ((char === '>' || char === ')') && depth > 0) depth--
-    else if (char === ',' && depth === 0) {
-      parts.push(raw.slice(from, index))
-      from = index + 1
-    }
-  }
-  parts.push(raw.slice(from))
-  return parts.filter((part) => part.trim() !== '')
-}
-
 const NAME_MAX = 100
 
 export const parseAddress = (raw: string): Address => {
   const value = raw.slice(0, 2000).trim()
-  const hasEncoded = (text: string): boolean => text.includes('=?')
-  const angled = /^([^<>]*)<([^<>\s]+@[^<>\s]+)>$/.exec(value)
-  if (angled && /^[^\s<>()",;:@]+@[^\s<>()",;:@]+$/u.test(angled[2] ?? '') && !hasEncoded(angled[2] ?? '')) {
-    const email = honestDomain(displayText(angled[2] ?? ''))
-    const name = displayText(decodeHeader(angled[1] ?? ''), NAME_MAX).replace(/^"(.*)"$/, '$1').trim()
+  const found = addressParts(value)
+  if (found) {
+    const email = honestDomain(displayText(found.email))
+    const name = displayText(decodeHeader(found.name), NAME_MAX).replace(/^"(.*)"$/, '$1').trim()
     return { name: name || email, email }
-  }
-  if (/^[^\s<>()",;:@]+@[^\s<>()",;:@]+$/.test(value) && !hasEncoded(value)) {
-    const email = honestDomain(displayText(value))
-    return { name: email, email }
   }
   return { name: displayText(decodeHeader(value), NAME_MAX * 2) || '(no sender)', email: '' }
 }

@@ -43,6 +43,7 @@ import { rankContacts } from './contacts'
 import { lastAt, listedUpTo } from './merge'
 import { logo } from './logos'
 import { ORIGINAL_HEIGHT_SCRIPT } from './original'
+import { endHold, holdMail, mailOnHold, sendHeldNow, Undone, type HoldEnding } from './outbox'
 import { forgetSnoozes, LONGEST_SNOOZE_MS, snooze, snoozedUntil, unsnooze, wakeSnoozes } from './snooze'
 import { conversationWatcher, waitsForTag, type Waiting } from './watch'
 import { agentsEnabled, mcp, mcpMoved, setAgentsEnabled } from './mcp'
@@ -355,6 +356,21 @@ const replyPeople = (fields: Record<string, unknown>): Recipients | undefined =>
   return { to, cc: addressField(fields, 'cc', 'Cc') }
 }
 
+const HOLD_ID = /^[0-9a-f-]{36}$/
+
+const held = async <T>(fields: Record<string, unknown>, send: () => Promise<T>): Promise<T> => {
+  if (fields.hold === undefined) return send()
+  const hold = (typeof fields.hold === 'object' && fields.hold !== null ? fields.hold : {}) as Record<string, unknown>
+  const id = text(hold, 'id')
+  if (!HOLD_ID.test(id) || typeof hold.ms !== 'number') throw new Refusal('Unknown hold.', 400)
+  try {
+    return await holdMail(id, hold.ms, send)
+  } catch (error) {
+    if (error instanceof Undone) throw new Refusal(error.message, 410)
+    throw error
+  }
+}
+
 const knownAccount = (id: string): string => {
   if (!accounts().some((account) => account.id === id)) throw new Refusal('Unknown account.', 400)
   return id
@@ -662,14 +678,15 @@ const listen = (hostname: string, port: number) => Bun.serve({
         const to = addressField(fields, 'to', 'To')
         if (to === '') throw new Refusal('Add someone to send this to.', 400)
         const drafted = draftId(fields)
-        await mailbox.send(account, {
+        const mail = {
           to,
           cc: addressField(fields, 'cc', 'Cc'),
           bcc: addressField(fields, 'bcc', 'Bcc'),
           subject: text(fields, 'subject'),
           body: signed(account, text(fields, 'body')),
           files: outgoingFiles(fields),
-        })
+        }
+        await held(fields, () => mailbox.send(account, mail))
         knownContacts = null
         await dropDraft(account, drafted)
         return json({ ok: true })
@@ -681,18 +698,26 @@ const listen = (hostname: string, port: number) => Bun.serve({
         const fields = await body(request)
         const account = knownAccount(text(fields, 'account'))
         const drafted = draftId(fields)
-        const thread = await mailbox.reply(
-          account,
-          threadId(fields),
-          signed(account, text(fields, 'body')),
-          { messageId: text(fields, 'messageId'), recipients: text(fields, 'recipients') },
-          outgoingFiles(fields),
-          replyPeople(fields),
-        )
+        const id = threadId(fields)
+        const signedBody = signed(account, text(fields, 'body'))
+        const target = { messageId: text(fields, 'messageId'), recipients: text(fields, 'recipients') }
+        const files = outgoingFiles(fields)
+        const people = replyPeople(fields)
+        const thread = await held(fields, () => mailbox.reply(account, id, signedBody, target, files, people))
         knownContacts = null
         if (!drafted) return json(forPage(thread))
         await dropDraft(account, drafted)
         return json(forPage((await mailbox.thread(account, thread.id)) ?? thread))
+      }),
+    },
+
+    '/api/held': {
+      POST: api(async (request) => {
+        const fields = await body(request)
+        const id = text(fields, 'id')
+        const ending = text(fields, 'ending')
+        if (!HOLD_ID.test(id) || (ending !== 'undo' && ending !== 'now')) throw new Refusal('Unknown hold.', 400)
+        return json({ undone: endHold(id, ending as HoldEnding) })
       }),
     },
 
@@ -902,7 +927,18 @@ const wake = async (): Promise<void> => {
 void wake()
 setInterval(() => void wake(), WAKE_EVERY_MS).unref()
 
-export { openTicket }
+export { mailOnHold, openTicket, sendHeldNow }
+
+const SIGNAL_EXIT_CODES = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 } as const
+
+if (!IN_APP && process.env.NODE_ENV === 'production') {
+  for (const [signal, code] of Object.entries(SIGNAL_EXIT_CODES)) {
+    process.once(signal, () => {
+      if (mailOnHold()) console.log('Sending the mail still waiting to go before stopping.')
+      void sendHeldNow().finally(() => process.exit(code))
+    })
+  }
+}
 
 const firstTicket = openTicket(365 * 24 * 60 * 60 * 1000)
 console.log(

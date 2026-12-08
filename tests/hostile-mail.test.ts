@@ -798,7 +798,7 @@ test('the list shows the name alone; an open thread shows the address and the wa
   const sender = first('spoof')
   const noop = () => {}
   const row = renderToStaticMarkup(createElement(ThreadList, {
-    threads: [thread, find('page')], cursor: 0, accountLabels: null, onOpen: noop, drafts: false, snoozed: false, outgoing: new Map(), onToggleRead: noop, more: null,
+    threads: [thread, find('page')], cursor: 0, accountLabels: null, onOpen: noop, onPoint: noop, drafts: false, snoozed: false, outgoing: new Map(), onToggleRead: noop, more: null,
   }))
   expect(row.match(/<span class="who">(.*?)<\/span>/)?.[1]).toBe('Alice &lt;alice@bank.example&gt;')
   expect(row.match(/<img/g)).toHaveLength(1)

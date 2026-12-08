@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { MOST_LISTED, PAGE_SIZE, type AppState, type OutgoingFile, type Thread, type ThreadAction, type ThreadList as Listing, type Unsubscribed, type View } from '../shared/types'
-import { api, ChangedReply, errorText, Locked, type Recipients } from './api'
+import { api, ChangedReply, errorText, Locked, Undone, type Hold, type Recipients } from './api'
 import { Compose } from './components/Compose'
 import { Header, type HeaderProps } from './components/Header'
 import { Help } from './components/Help'
@@ -8,9 +8,9 @@ import { Reader } from './components/Reader'
 import { Settings } from './components/Settings'
 import { SnoozeMenu } from './components/SnoozeMenu'
 import { ThreadList } from './components/ThreadList'
-import { defaultPeople, isBlank, signedBody, useDraftSaver, type Outgoing, type ReplyDraft, type SavedIn } from './drafts'
+import { defaultPeople, isBlank, signedBody, useDraftSaver, type HandedDraft, type Outgoing, type ReplyDraft, type SavedIn } from './drafts'
 import { forgetContacts } from './contacts'
-import { formatAhead } from './format'
+import { formatAhead, named } from './format'
 import { emptyDraft, escapeStep, forwardDraft, isNewOutgoing, outgoingRows, withOutgoing, type Draft, indexOf, initialState, listKey, noMatchesText, reduce, savedDraft, searchLabel, withPending, type Fetching, type PendingAction, type Screen, type Toast } from './store'
 
 const VIEWS: readonly View[] = ['inbox', 'snoozed', 'drafts', 'sent', 'spam']
@@ -41,7 +41,6 @@ const actsOnEnter = (target: EventTarget | null): boolean => target instanceof E
 
 export const App = () => {
   const [state, dispatch] = useReducer(reduce, undefined, initialState)
-  const [keys, setKeys] = useState(false)
   const listScroll = useRef(0)
   const cache = useRef(new Map<string, Listing>())
   const limits = useRef(new Map<string, number>())
@@ -91,7 +90,7 @@ export const App = () => {
   const replies = useRef(new Map<string, ReplyDraft>())
   const replyKey = (thread: Thread): string => `${thread.account}:${thread.id}`
   const [replyVersion, setReplyVersion] = useState(0)
-  const outbox = useRef<{ readonly timer: ReturnType<typeof setTimeout>; readonly deliver: () => Promise<void>; readonly undo: () => void } | null>(null)
+  const outbox = useRef<{ readonly timer: ReturnType<typeof setTimeout>; readonly sendNow: () => void; readonly undo: () => Promise<void> } | null>(null)
   const [outgoing, setOutgoing] = useState(false)
   const [heldToast, setHeldToast] = useState<Toast | null>(null)
   const hold = (saved: SavedIn | null) => {
@@ -106,42 +105,56 @@ export const App = () => {
     })
   }
 
-  const queueSend = (handed: Promise<SavedIn | null>, deliver: () => Promise<'release' | 'keep'>, undo: () => void) => {
-    void handed.then(hold)
-    const done = () => void handed.then(release)
-    const before = outbox.current
-    if (before) {
-      clearTimeout(before.timer)
-      void before.deliver()
-    }
+  const queueSend = (
+    handed: HandedDraft,
+    deliver: (hold: Hold) => Promise<'release' | 'keep'>,
+    undo: () => void,
+    sending: () => void,
+  ) => {
+    void handed.settled.then(hold)
+    const done = () => void handed.settled.then(release)
+    outbox.current?.sendNow()
+    const holdId = crypto.randomUUID()
     const entry = {
       timer: setTimeout(() => {
         if (outbox.current === entry) {
           outbox.current = null
           setOutgoing(false)
         }
-        void entry.deliver()
+        sending()
       }, UNDO_SEND_MS),
-      deliver: async () => {
-        const after = await deliver().catch(() => 'release' as const)
-        if (after === 'release') done()
+      sendNow: () => {
+        clearTimeout(entry.timer)
+        sending()
+        void api.endHold(holdId, 'now').catch(() => undefined)
       },
-      undo: () => {
+      undo: async () => {
+        clearTimeout(entry.timer)
+        const undone = await api.endHold(holdId, 'undo').then((answer) => answer.undone, () => false)
+        if (!undone) {
+          sending()
+          dispatch({ type: 'toast', toast: { text: 'Too late to undo: it is already on its way.' } })
+          return
+        }
         done()
         undo()
       },
     }
     outbox.current = entry
     setOutgoing(true)
+    void deliver({ id: holdId, ms: UNDO_SEND_MS })
+      .catch(() => 'release' as const)
+      .then((after) => {
+        if (after === 'release') done()
+      })
   }
 
   const undoSend = () => {
     const entry = outbox.current
     if (!entry) return
-    clearTimeout(entry.timer)
     outbox.current = null
     setOutgoing(false)
-    entry.undo()
+    void entry.undo()
   }
 
   const clock = useRef(0)
@@ -415,25 +428,27 @@ export const App = () => {
     if (thread.unread) void act(thread, 'read')
   }
 
+  const point = (thread: Thread) => dispatch({ type: 'cursorOn', account: thread.account, id: thread.id })
+
+  const openRow = (thread: Thread) => {
+    point(thread)
+    open(thread)
+  }
+
   const neighbor = (thread: Thread, offset: number): Thread | undefined => {
     const index = indexOf(threads, thread.account, thread.id)
     return index === -1 ? undefined : threads[index + offset]
   }
 
-  const openFromReader = (thread: Thread) => {
-    open(thread)
-    dispatch({ type: 'cursorOn', account: thread.account, id: thread.id })
-  }
-
-  const perform = (thread: Thread, action: ThreadAction, archived = 'Archived') => {
+  const perform = (thread: Thread, action: ThreadAction, archived = `Archived ${named(thread.subject)}`) => {
     const next = screen.kind === 'thread' && DONE.has(action) ? neighbor(thread, 1) : undefined
     if (screen.kind === 'thread' && !next) back()
     if (action === 'archive') void act(thread, 'archive', { text: archived, undo: 'inbox' })
-    else if (action === 'spam') void act(thread, 'spam', { text: 'Moved to Spam', undo: 'inbox' })
+    else if (action === 'spam') void act(thread, 'spam', { text: `Moved ${named(thread.subject)} to Spam`, undo: 'inbox' })
     else if (action === 'inbox') {
-      void act(thread, 'inbox', { text: 'Moved to inbox', undo: thread.inSpam ? 'spam' : 'archive' })
+      void act(thread, 'inbox', { text: `Moved ${named(thread.subject)} to the inbox`, undo: thread.inSpam ? 'spam' : 'archive' })
     } else void act(thread, action)
-    if (next) openFromReader(next)
+    if (next) openRow(next)
   }
 
   const [snoozing, setSnoozing] = useState<Thread | null>(null)
@@ -454,11 +469,11 @@ export const App = () => {
         await sendAction(thread.account, thread.id, 'inbox', () => api.cancelSnooze(thread.account, thread.id, true))
       }
     }
-    dispatch({ type: 'toast', toast: { text: `Snoozed until ${formatAhead(until)}`, revert } })
+    dispatch({ type: 'toast', toast: { text: `Snoozed ${named(thread.subject)} until ${formatAhead(until)}`, revert } })
     void request
       .catch((error: unknown) => dispatch({ type: 'toast', toast: { text: `Not snoozed: ${errorText(error)}` } }))
       .finally(() => void refresh())
-    if (next) openFromReader(next)
+    if (next) openRow(next)
   }
 
   const unsubscribed = (thread: Thread, done: Unsubscribed) => {
@@ -516,6 +531,7 @@ export const App = () => {
   const sendDraft = () => {
     const mail = state.draft
     const handed = composeSaver.handOff()
+    const sentDraft = handed.now?.account === mail.account ? handed.now.id : undefined
     dispatch({ type: 'draft', draft: emptyDraft(mail.account) })
     back()
     const id = crypto.randomUUID()
@@ -525,27 +541,28 @@ export const App = () => {
     ])
     queueSend(
       handed,
-      async () => {
-        changeOutbound(id, { phase: 'sending' })
-        const saved = await handed
+      async (hold) => {
         try {
-          await api.send(mail, saved?.account === mail.account ? saved.id : undefined)
-          if (saved && saved.account !== mail.account) void api.deleteDraft(saved.account, saved.id).catch(() => undefined)
+          await api.send(mail, hold, sentDraft)
+          const saved = await handed.settled
+          if (saved && saved.id !== sentDraft) void api.deleteDraft(saved.account, saved.id).catch(() => undefined)
           changeOutbound(id, { phase: 'sent', sentAt: ++clock.current })
           forgetContacts()
           dispatch({ type: 'toast', toast: { text: 'Sent' } })
         } catch (error) {
+          if (error instanceof Undone) return 'release'
           dropOutbound(id)
-          await restoreCompose(mail, saved, errorText(error))
+          await restoreCompose(mail, await handed.settled, errorText(error))
         }
         await refresh()
         return 'release'
       },
       () =>
-        void handed.then((saved) => {
+        void handed.settled.then((saved) => {
           dropOutbound(id)
           return restoreCompose(mail, saved, null)
         }),
+      () => changeOutbound(id, { phase: 'sending' }),
     )
   }
 
@@ -559,7 +576,7 @@ export const App = () => {
     void refresh()
   }
 
-  const sendReply = (thread: Thread, body: string, files: readonly OutgoingFile[], people: Recipients, handed: Promise<SavedIn | null>) => {
+  const sendReply = (thread: Thread, body: string, files: readonly OutgoingFile[], people: Recipients, handed: HandedDraft) => {
     const stillOpen = () => {
       const current = latest.current.screen
       return current.kind === 'thread' && current.thread.account === thread.account && current.thread.id === thread.id
@@ -580,7 +597,7 @@ export const App = () => {
               unsaved: true,
               ...(draft.note ? { note: draft.note } : {}),
             }
-          : { ...draft, at: Date.now(), ...(draft.saved ? { savedAt: Date.now() } : {}) },
+          : { ...draft, at: Date.now(), unsaved: true, ...(draft.saved ? { savedAt: Date.now() } : {}) },
       )
       setReplyVersion((version) => version + 1)
       if (stillOpen()) dispatch({ type: 'screen', screen: { kind: 'thread', thread: shown } })
@@ -595,18 +612,21 @@ export const App = () => {
       ...shown,
       { id, account: thread.account, replyingTo: thread, to: people.to, subject: thread.subject, body: signedBody(body, signatureOf(thread.account)), files, at: Date.now(), phase: 'held' },
     ])
+    const sentDraft = handed.now?.account === thread.account ? handed.now.id : undefined
     queueSend(
       handed,
-      async () => {
-        changeOutbound(id, { phase: 'sending' })
-        const saved = await handed
+      async (hold) => {
         try {
-          const updated = await api.reply(thread, body, files, people, saved?.id)
+          const updated = await api.reply(thread, body, files, people, hold, sentDraft)
+          const saved = await handed.settled
+          if (saved && saved.id !== sentDraft) void api.deleteDraft(saved.account, saved.id).catch(() => undefined)
           if (stillOpen()) dispatch({ type: 'screen', screen: { kind: 'thread', thread: updated } })
           changeOutbound(id, { phase: 'sent', sentAs: updated, sentAt: ++clock.current })
           forgetContacts()
           dispatch({ type: 'toast', toast: { text: 'Sent' } })
         } catch (error) {
+          if (error instanceof Undone) return 'release'
+          const saved = await handed.settled
           const problem = `Not sent: ${errorText(error)}`
           if (error instanceof ChangedReply) {
             dropOutbound(id)
@@ -622,7 +642,7 @@ export const App = () => {
             },
             retry: () => {
               dropOutbound(id)
-              sendReply(latestThread(), body, files, people, Promise.resolve(saved))
+              sendReply(latestThread(), body, files, people, { now: saved, settled: Promise.resolve(saved) })
             },
           })
           changeOutbound(id, { phase: 'failed', problem })
@@ -634,10 +654,11 @@ export const App = () => {
         return 'release'
       },
       () =>
-        void handed.then((saved) => {
+        void handed.settled.then((saved) => {
           dropOutbound(id)
           restore(latestThread(), { body, files, people, saved })
         }),
+      () => changeOutbound(id, { phase: 'sending' }),
     )
   }
 
@@ -675,12 +696,12 @@ export const App = () => {
         if (screen.kind === 'list') dispatch({ type: 'cursor', delta: offset, max: threads.length - 1 })
         if (screen.kind === 'list' && offset > 0 && cursor === threads.length - 1 && canGrow) void loadMore()
         const next = openThread && neighbor(openThread, offset)
-        if (next) openFromReader(next)
+        if (next) openRow(next)
       }
       const handlers: Record<string, () => void> = {
         j: () => move(1),
         k: () => move(-1),
-        Enter: () => screen.kind === 'list' && target && open(target),
+        Enter: () => screen.kind === 'list' && target && openRow(target),
         e: () => target?.inInbox && perform(target, 'archive'),
         '!': () => target && !target.inSpam && perform(target, 'spam'),
         u: () => {
@@ -708,16 +729,10 @@ export const App = () => {
       const handler = handlers[event.key]
       if (!handler) return
       event.preventDefault()
-      setKeys(true)
       handler()
     }
-    const onPointer = () => setKeys(false)
     window.addEventListener('keydown', onKey)
-    window.addEventListener('pointerdown', onPointer)
-    return () => {
-      window.removeEventListener('keydown', onKey)
-      window.removeEventListener('pointerdown', onPointer)
-    }
+    return () => window.removeEventListener('keydown', onKey)
   })
 
   const header: HeaderProps = {
@@ -740,7 +755,7 @@ export const App = () => {
   if (!app) return <div className="page" />
 
   return (
-    <div className="page" data-keys={keys}>
+    <div className="page">
       {screen.kind === 'list' && (
         <>
           <Header
@@ -800,7 +815,8 @@ export const App = () => {
                   threads={threads}
                   cursor={cursor}
                   accountLabels={mixed ? new Map(accounts.map((account) => [account.id, account.label])) : null}
-                  onOpen={open}
+                  onOpen={openRow}
+                  onPoint={point}
                   drafts={view === 'drafts' && !searching}
                   snoozed={view === 'snoozed' && !searching}
                   outgoing={outgoingRows(outbound)}

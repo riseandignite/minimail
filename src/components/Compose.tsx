@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { addressProblem } from '../../shared/addresses'
 import type { Account } from '../../shared/types'
 import type { Draft } from '../store'
 import { AddressInput } from './AddressInput'
@@ -23,12 +24,35 @@ const nextAccount = (draft: Draft, accounts: readonly Account[]): Draft => {
   return next ? { ...draft, account: next.id } : draft
 }
 
+interface Problem {
+  readonly text: string
+  readonly field: string
+}
+
+const problemWith = (draft: Draft, connected: boolean, attaching: boolean): Problem | null => {
+  if (!connected) return { text: 'Connect a Gmail account in Settings first.', field: 'compose-to' }
+  if (draft.to.trim() === '') return { text: 'Add someone to send this to.', field: 'compose-to' }
+  const fields = [['to', 'To'], ['cc', 'Cc'], ['bcc', 'Bcc']] as const
+  for (const [field, label] of fields) {
+    const wrong = addressProblem(draft[field], label)
+    if (wrong) return { text: wrong, field: `compose-${field}` }
+  }
+  if (draft.body.trim() === '') return { text: 'Write the message first.', field: 'compose-body' }
+  if (attaching) return { text: 'Attachments are still being added.', field: 'compose-body' }
+  return null
+}
+
 export const Compose = ({ draft, accounts, header, attaching, onChange, onSend, onDiscard }: Props) => {
   const from = accounts.find((account) => account.id === draft.account)
   const [copies, setCopies] = useState(draft.cc !== '' || draft.bcc !== '')
-  const ready = from !== undefined && draft.to.trim() !== '' && draft.body.trim() !== '' && !attaching
+  const [problem, setProblem] = useState<string | null>(null)
+  const ready = problemWith(draft, from !== undefined, attaching) === null
+  useEffect(() => setProblem(null), [draft.to, draft.cc, draft.bcc, draft.body])
   const send = () => {
-    if (ready) onSend()
+    const found = problemWith(draft, from !== undefined, attaching)
+    if (found === null) return onSend()
+    setProblem(found.text)
+    requestAnimationFrame(() => document.getElementById(found.field)?.focus())
   }
 
   return (
@@ -79,6 +103,7 @@ export const Compose = ({ draft, accounts, header, attaching, onChange, onSend, 
             <label key={field} className="field">
               <span className="label">{field === 'cc' ? 'Cc' : 'Bcc'}</span>
               <AddressInput
+                id={`compose-${field}`}
                 autoFocus={field === 'cc'}
                 value={draft[field]}
                 onChange={(next) => onChange({ ...draft, [field]: next })}
@@ -93,7 +118,13 @@ export const Compose = ({ draft, accounts, header, attaching, onChange, onSend, 
             onChange={(event) => onChange({ ...draft, subject: event.target.value })}
           />
         </label>
+        {problem && (
+          <p className="problem" role="alert">
+            {problem}
+          </p>
+        )}
         <Grow
+          id="compose-body"
           value={draft.body}
           placeholder="Write"
           minRows={8}

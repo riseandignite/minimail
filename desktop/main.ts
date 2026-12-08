@@ -127,6 +127,12 @@ started.onOpenInChanged((place) => {
 
 Electrobun.events.on('reopen', present)
 
+Electrobun.events.on('before-quit', (event) => {
+  if (!started.mailOnHold()) return
+  event.response = { allow: false }
+  void started.sendHeldNow().finally(() => Utils.quit())
+})
+
 const NOTIFIED_AT_ONCE = 3
 
 const notify = (note: Parameters<typeof Utils.showNotification>[0]): void => {
