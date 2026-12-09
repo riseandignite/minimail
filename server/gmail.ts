@@ -638,6 +638,10 @@ const current = async (account: string, id: string): Promise<StoredThread | null
 const trashed = (thread: StoredThread): boolean =>
   thread.messages.every((message) => message.labels.includes('SPAM') || message.labels.includes('TRASH'))
 
+const lastAtOf = (thread: StoredThread): number => thread.messages[thread.messages.length - 1]?.at ?? 0
+
+const latestFirst = (a: StoredThread, b: StoredThread): number => lastAtOf(b) - lastAtOf(a)
+
 const mapLimit = async <T, R>(items: readonly T[], limit: number, task: (item: T) => Promise<R>): Promise<R[]> => {
   const results = new Array<R>(items.length)
   let next = 0
@@ -682,7 +686,6 @@ const searchCache = (account: string, query: string, limit: number): StoredThrea
       `SELECT json FROM threads WHERE account = ?${ascii.map(() => ' AND json LIKE ?').join('')}`,
     )
     .all(account, ...ascii.map((word) => `%${word}%`))
-  const last = (thread: StoredThread): number => thread.messages[thread.messages.length - 1]?.at ?? 0
   return rows
     .map(({ json }) => JSON.parse(json) as StoredThread)
     .filter(
@@ -702,39 +705,100 @@ const searchCache = (account: string, query: string, limit: number): StoredThrea
           query,
         ),
     )
-    .toSorted((a, b) => last(b) - last(a))
+    .toSorted(latestFirst)
     .slice(0, Math.min(limit, PAGE_SIZE))
 }
 
+const SAVED_IN: Readonly<Record<Exclude<View, 'snoozed'>, string>> = {
+  inbox: '%"INBOX"%',
+  spam: '%"SPAM"%',
+  sent: '%"SENT"%',
+  drafts: '%"draft":{%',
+}
+
+const inView = (view: Exclude<View, 'snoozed'>, thread: StoredThread): boolean => {
+  if (view === 'drafts') return Boolean(thread.draft)
+  const labelled = thread.messages.some((message) => message.labels.includes(LABEL[view]))
+  return labelled && (view === 'spam' || !trashed(thread))
+}
+
+const savedView = (account: string, view: View, limit: number): StoredThread[] => {
+  if (view === 'snoozed') {
+    return snoozesOf(account).flatMap(({ thread: id }) => {
+      const thread = cached(account, id)?.thread
+      return thread && !trashed(thread) ? [thread] : []
+    })
+  }
+  return db
+    .query<{ json: string }, [string, string]>('SELECT json FROM threads WHERE account = ? AND json LIKE ?')
+    .all(account, SAVED_IN[view])
+    .map(({ json }) => JSON.parse(json) as StoredThread)
+    .filter((thread) => inView(view, thread))
+    .toSorted(latestFirst)
+    .slice(0, limit)
+}
+
+const lastUnread = new Map<string, number>()
+
+const inboxUnread = async (account: string): Promise<number> => {
+  const { threadsUnread = 0 } = await gmail<{ threadsUnread?: number }>(account, '/labels/INBOX')
+  lastUnread.set(account, threadsUnread)
+  return threadsUnread
+}
+
+const nullIfUnreachable = (error: unknown): null => {
+  if (error instanceof TypeError) return null
+  throw error
+}
+
+export const SAVED_MAIL = 'Gmail could not be reached. This is mail saved on this Mac, which may be out of date.'
+
+const savedList = (account: string, stored: readonly StoredThread[]): ThreadList => ({
+  threads: stored.map((thread) => toThread(account, thread)),
+  unread: lastUnread.get(account) ?? 0,
+  problem: SAVED_MAIL,
+})
+
+const stillSnoozed = (list: ThreadList): ThreadList => ({
+  ...list,
+  threads: list.threads.filter((thread) => !thread.inInbox && !thread.inSpam),
+})
+
 const listSnoozed = async (account: string): Promise<ThreadList> => {
-  const [read, inbox] = await Promise.all([
+  const reached = await Promise.all([
     mapLimit(snoozesOf(account), 8, (entry) => current(account, entry.thread).catch(() => null)),
-    gmail<{ threadsUnread?: number }>(account, '/labels/INBOX'),
-  ])
+    inboxUnread(account),
+  ]).catch(nullIfUnreachable)
+  if (reached === null) return stillSnoozed(savedList(account, savedView(account, 'snoozed', Infinity)))
+  const [read, unread] = reached
   const stored = read.flatMap((thread) => (thread && !trashed(thread) ? [thread] : []))
   await withDraftIds(account, stored)
-  const threads = stored.map((thread) => toThread(account, thread)).filter((thread) => !thread.inInbox && !thread.inSpam)
-  return { threads, unread: inbox.threadsUnread ?? 0 }
+  return stillSnoozed({ threads: stored.map((thread) => toThread(account, thread)), unread })
 }
+
+type Listing = { threads?: { id: string; historyId: string }[]; nextPageToken?: string }
 
 export const gmailbox: Mailbox = {
   async list(account, view, query, limit = PAGE_SIZE): Promise<ThreadList> {
     if (view === 'snoozed' && query === '') return listSnoozed(account)
+    const plain = query !== '' && isPlainQuery(query)
     const params = new URLSearchParams({ maxResults: String(limit) })
     if (query !== '') params.set('q', query)
     else if (view !== 'snoozed') {
       params.set('labelIds', LABEL[view])
       if (view === 'spam') params.set('includeSpamTrash', 'true')
     }
-    const [listing, inbox] = await Promise.all([
-      gmail<{ threads?: { id: string; historyId: string }[]; nextPageToken?: string }>(account, `/threads?${params}`),
-      gmail<{ threadsUnread?: number }>(account, '/labels/INBOX'),
-    ])
+    const reached = await Promise.all([gmail<Listing>(account, `/threads?${params}`), inboxUnread(account)]).catch((error: unknown) => {
+      if (query !== '' && !plain) throw error
+      return nullIfUnreachable(error)
+    })
+    if (reached === null) return savedList(account, query === '' ? savedView(account, view, limit) : searchCache(account, query, limit))
+    const [listing, unread] = reached
     const read = await mapLimit(listing.threads ?? [], 8, (item) => load(account, item.id, item.historyId).catch(() => null))
     const found = read.filter((thread) => thread !== null)
     const lost = read.length - found.length
     const seen = new Set(found.map((thread) => thread.id))
-    const candidates = query !== '' && isPlainQuery(query) ? searchCache(account, query, limit).filter((thread) => !seen.has(thread.id)) : []
+    const candidates = plain ? searchCache(account, query, limit).filter((thread) => !seen.has(thread.id)) : []
     const checked = await mapLimit(candidates, 8, (thread) => current(account, thread.id).catch(() => null))
     const local = checked.flatMap((thread) => (thread && !trashed(thread) ? [thread] : []))
     const stored = [...found, ...local]
@@ -742,7 +806,7 @@ export const gmailbox: Mailbox = {
     const threads = stored.map((thread) => toThread(account, thread))
     return {
       threads,
-      unread: inbox.threadsUnread ?? 0,
+      unread,
       ...(listing.nextPageToken ? { more: true } : {}),
       ...(lost > 0 ? { problem: `${lost} ${lost === 1 ? 'thread' : 'threads'} could not be read.` } : {}),
     }

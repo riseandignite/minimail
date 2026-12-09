@@ -557,7 +557,7 @@ const listen = (hostname: string, port: number) => Bun.serve({
           threads,
           unread: loaded.reduce((sum, each) => sum + each.unread, 0),
           ...(loaded.some((each) => each.more) ? { more: true } : {}),
-          ...(failed.length > 0 ? { problem: failed.join(' ') } : {}),
+          ...(failed.length > 0 ? { problem: [...new Set(failed)].join(' ') } : {}),
         }
         return json(list)
       }),

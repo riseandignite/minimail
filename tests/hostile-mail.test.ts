@@ -259,6 +259,7 @@ const sent: { raw: string }[] = []
 const uploaded: { path: string; metadata: object; message: string; method?: string }[] = []
 const deletedDrafts: string[] = []
 const fetched: string[] = []
+const network = { offline: false, inboxUnread: 0 }
 
 class GmailError extends Error {
   constructor(readonly status: number, message: string) { super(message) }
@@ -274,13 +275,14 @@ mock.module('../server/google', () => ({
     return path.startsWith('/drafts') ? { id: path === '/drafts' ? 'd-new' : path.slice('/drafts/'.length), message: { id: `m-${uploaded.length}` } } : {}
   },
   gmail: async (_account: string, path: string, init: { body?: string } = {}) => {
+    if (network.offline) throw new TypeError('Unable to connect. Is the computer able to access the url?')
     if (path.startsWith('/threads?') && path.includes('q=')) return { threads: [] }
     if (path.startsWith('/threads?')) {
       const most = Number(new URLSearchParams(path.slice('/threads?'.length)).get('maxResults'))
       const page = THREADS.slice(0, most).map(({ id, historyId }) => ({ id, historyId }))
       return THREADS.length > most ? { threads: page, nextPageToken: 'next' } : { threads: page }
     }
-    if (path.startsWith('/labels/')) return { threadsUnread: 0 }
+    if (path.startsWith('/labels/')) return { threadsUnread: network.inboxUnread }
     if (path.startsWith('/drafts?')) return { drafts: [{ id: 'd1', message: { id: 'drafted-draft' } }, { id: 'd2', message: { id: 'lonely-1' } }] }
     if (path.startsWith('/drafts/')) {
       if ((init as { method?: string }).method !== 'DELETE') throw new Error(`Unexpected ${path}`)
@@ -312,7 +314,7 @@ mock.module('../server/google', () => ({
   },
 }))
 
-const { gmailbox } = await import('../server/gmail')
+const { gmailbox, SAVED_MAIL } = await import('../server/gmail')
 const { db } = await import('../server/db')
 const { plainText, segments } = await import('../shared/links')
 
@@ -361,6 +363,36 @@ test('a half-typed word finds fetched mail that Gmail search misses', async () =
   expect(await ids('LUNCH')).toContain('honest')
   expect(await ids('lun zzzz')).not.toContain('honest')
   expect(await ids('subject:lun')).toEqual([])
+})
+
+test('offline, lists and plain-word searches show mail saved on this Mac and say so', async () => {
+  network.inboxUnread = 4
+  const online = await gmailbox.list(ME, 'inbox', '')
+  network.offline = true
+  try {
+    const found = await gmailbox.list(ME, 'inbox', 'lun')
+    expect(found.threads.map((thread) => thread.id)).toContain('honest')
+    expect(found.threads.map((thread) => thread.id)).not.toContain('spoof')
+    expect(found.threads.find((thread) => thread.id === 'honest')?.messages[0]?.body).toBe('Friday?')
+    expect(found.problem).toBe(SAVED_MAIL)
+    expect(found.unread).toBe(4)
+    expect(found.more).toBeUndefined()
+    await expect(gmailbox.list(ME, 'inbox', 'from:maya')).rejects.toThrow(TypeError)
+
+    const inbox = await gmailbox.list(ME, 'inbox', '')
+    expect(inbox.problem).toBe(SAVED_MAIL)
+    expect(inbox.unread).toBe(4)
+    expect(new Set(inbox.threads.map((thread) => thread.id))).toEqual(new Set(online.threads.filter((thread) => thread.inInbox).map((thread) => thread.id)))
+    expect((await gmailbox.list(ME, 'inbox', '', 2)).threads).toHaveLength(2)
+
+    const drafts = await gmailbox.list(ME, 'drafts', '')
+    expect(drafts.threads.map((thread) => thread.id).toSorted()).toEqual(['drafted', 'lonely'])
+    expect((await gmailbox.list(ME, 'sent', '')).threads.map((thread) => thread.id)).toEqual(['followed'])
+    expect((await gmailbox.list(ME, 'snoozed', '')).problem).toBe(SAVED_MAIL)
+  } finally {
+    network.offline = false
+    network.inboxUnread = 0
+  }
 })
 
 test('the address shown is the one in the header, not one hidden in an encoded name', () => {
