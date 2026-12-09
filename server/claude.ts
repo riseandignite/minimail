@@ -4,12 +4,12 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { DEMO, HOME } from './db'
 import { demoGrammar, grammarAnswer, grammarInput, grammarSystem } from './grammar'
+import { CLAUDE_TIMEOUT_MS } from './timeouts'
 
 const FAST_MODEL = process.env.MINIMAIL_MODEL_FAST ?? 'haiku'
 const WRITING_MODEL = process.env.MINIMAIL_MODEL_WRITING ?? 'sonnet'
 const DRAFT_MODEL = process.env.MINIMAIL_MODEL_DRAFT ?? 'haiku'
 const GRAMMAR_MODEL = process.env.MINIMAIL_MODEL_GRAMMAR ?? 'haiku'
-const TIMEOUT_MS = 120_000
 
 const findBinary = (): string | null => {
   const candidates = [
@@ -86,7 +86,7 @@ const run = async (model: string, system: string, input: string): Promise<string
     ],
     { cwd: workdir, env: cleanEnv(), stdin: new Blob([input]), stdout: 'pipe', stderr: 'pipe' },
   )
-  const timer = setTimeout(() => child.kill(), TIMEOUT_MS)
+  const timer = setTimeout(() => child.kill(), CLAUDE_TIMEOUT_MS)
   const [stdout, stderr] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()])
   clearTimeout(timer)
   await child.exited

@@ -23,6 +23,7 @@ import {
 import { claudeStatus, confirmJunk, draft, fixGrammar, SUMMARY_SYSTEM, summarize, tagThreads, type TagInput } from './claude'
 import { MOST_GRAMMAR_CHARS } from './grammar'
 import { bySubscription, subscriptionsOf, unsubscribedAddress } from './subscriptions'
+import { IDLE_SECONDS } from './timeouts'
 import {
   DEMO,
   HOME,
@@ -495,6 +496,7 @@ const listen = (hostname: string, port: number) => Bun.serve({
   hostname,
   port,
   development: process.env.NODE_ENV !== 'production',
+  idleTimeout: IDLE_SECONDS,
   maxRequestBodySize: MAX_BODY_BYTES,
   routes: {
     '/': app,
