@@ -664,6 +664,11 @@ img.avatar {
   margin-top: 10px;
 }
 
+.hint.grammar-note {
+  display: block;
+  margin: 10px 0 0;
+}
+
 .compose,
 .setup {
   display: flex;
@@ -1049,6 +1054,38 @@ img.avatar {
   text-underline-offset: 3px;
 }
 
+.subscriptions-about {
+  max-width: 620px;
+  margin: 8px 0 0;
+  color: var(--soft);
+}
+
+.subscriptions-next {
+  margin: 18px 0 0;
+}
+
+.subscriptions-next button {
+  color: var(--caret);
+}
+
+.subscriptions .row {
+  grid-template-columns: 18px 168px minmax(0, 1fr) 128px 62px;
+  color: var(--ink);
+}
+
+.subscriptions.with-accounts .row {
+  grid-template-columns: 18px 168px minmax(0, 1fr) 128px 72px 62px;
+}
+
+.subscriptions .row.settled {
+  color: var(--faint);
+}
+
+.tag.alarm {
+  color: var(--ink);
+  font-weight: 600;
+}
+
 @media (max-width: 700px) {
   :root {
     --text: 15px;
@@ -1154,6 +1191,23 @@ img.avatar {
   }
 
   .tag {
+    display: none;
+  }
+
+  .subscriptions .row,
+  .subscriptions.with-accounts .row {
+    grid-template-columns: 22px minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      'avatar who tag when'
+      'avatar line line line';
+  }
+
+  .subscriptions .tag {
+    display: block;
+    grid-area: tag;
+  }
+
+  .subscriptions .account {
     display: none;
   }
 

@@ -71,6 +71,25 @@ export interface Unsubscribed extends Unsubscribe {
   readonly opened: boolean
 }
 
+export interface Subscription {
+  readonly account: string
+  readonly sender: string
+  readonly address: string
+  readonly count: number
+  readonly last: number
+  readonly thread: string
+  readonly how: Unsubscribe
+  readonly inbox: readonly string[]
+  readonly unsubscribedAt?: number
+  readonly stillSending?: boolean
+}
+
+export interface Subscriptions {
+  readonly subscriptions: readonly Subscription[]
+  readonly looked: number
+  readonly problem?: string
+}
+
 export interface Thread {
   readonly id: string
   readonly account: string

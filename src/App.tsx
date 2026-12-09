@@ -9,9 +9,12 @@ import { Help } from './components/Help'
 import { Reader } from './components/Reader'
 import { Settings } from './components/Settings'
 import { SnoozeMenu } from './components/SnoozeMenu'
+import { Subscriptions } from './components/Subscriptions'
+import type { ThreadRef } from './subscriptions'
 import { rowKey, ThreadList, type Picking } from './components/ThreadList'
 import { defaultPeople, isBlank, signedBody, useDraftSaver, type HandedDraft, type Outgoing, type ReplyDraft, type SavedIn } from './drafts'
 import { forgetContacts } from './contacts'
+import { GRAMMAR_EVENT } from './grammar'
 import { formatAhead, named } from './format'
 import { shortcutOf } from './keys'
 import { canUndo, emptyDraft, escapeStep, forwardDraft, isNewOutgoing, outgoingRows, withOutgoing, type Draft, indexOf, initialState, listKey, noMatchesText, reduce, savedDraft, searchLabel, withPending, type Fetching, type PendingAction, type Screen, type Toast } from './store'
@@ -626,6 +629,26 @@ export const App = () => {
       .finally(() => void refresh())
   }
 
+  const archiveThreads = (refs: readonly ThreadRef[]) => {
+    if (refs.length === 0) return
+    for (const ref of refs) dispatch({ type: 'acted', account: ref.account, id: ref.id, action: 'archive' })
+    const requests = refs.map((ref) => sendAction(ref.account, ref.id, 'archive'))
+    const what = conversations(refs.length)
+    const moveBack = async () => {
+      await Promise.allSettled(requests)
+      await Promise.all(refs.map((ref) => sendAction(ref.account, ref.id, 'inbox')))
+    }
+    dispatch({ type: 'toast', toast: { text: `Archived ${what}`, revert: moveBack, undone: `Moved ${what} back to the inbox` } })
+    void Promise.allSettled(requests)
+      .then((results) => {
+        const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
+        if (!failure) return
+        const missed = results.filter((result) => result.status === 'rejected').length
+        dispatch({ type: 'toast', toast: { text: `${missed} of ${refs.length} were not archived: ${errorText(failure.reason)}` } })
+      })
+      .finally(() => void refresh())
+  }
+
   const unsubscribed = (thread: Thread, done: Unsubscribed) => {
     const text =
       done.via === 'mail'
@@ -910,12 +933,16 @@ export const App = () => {
     ...(onList && threads.length > 0 ? [{ key: null, label: 'Select all', run: selectAll }] : []),
     { key: 'z', label: 'Undo', run: undoLatest },
     { key: 'c', label: 'Write', run: () => go({ kind: 'compose' }) },
+    ...(screen.kind === 'compose' || (openThread && !openThread.inSpam)
+      ? [{ key: null, label: 'Fix grammar', run: () => window.dispatchEvent(new CustomEvent(GRAMMAR_EVENT)) }]
+      : []),
     { key: '/', label: 'Search', run: findMail },
     { key: '1', label: 'Go to Inbox', run: () => selectView('inbox') },
     { key: '2', label: 'Go to Snoozed', run: () => selectView('snoozed') },
     { key: '3', label: 'Go to Drafts', run: () => selectView('drafts') },
     { key: '4', label: 'Go to Sent', run: () => selectView('sent') },
     { key: '5', label: 'Go to Spam', run: () => selectView('spam') },
+    { key: null, label: 'Subscriptions, unsubscribe in bulk', run: () => go({ kind: 'subscriptions' }) },
     { key: null, label: 'Settings', run: () => go({ kind: 'settings' }) },
     { key: '?', label: 'Keyboard shortcuts', run: () => go({ kind: 'help' }) },
   ]
@@ -1143,6 +1170,17 @@ export const App = () => {
       {screen.kind === 'settings' && <Settings app={app} header={header} onApp={setApp} onClose={back} onShortcuts={() => go({ kind: 'help' })} />}
 
       {screen.kind === 'help' && <Help header={header} onClose={back} />}
+
+      {screen.kind === 'subscriptions' && (
+        <Subscriptions
+          header={header}
+          account={state.account}
+          accountLabels={mixed ? new Map(accounts.map((account) => [account.id, account.label])) : null}
+          onClose={back}
+          onArchive={archiveThreads}
+          onToast={(text) => dispatch({ type: 'toast', toast: { text } })}
+        />
+      )}
 
       {snoozing && <SnoozeMenu threads={snoozing} onChoose={(until) => snooze(snoozing, until)} onClose={() => setSnoozing(null)} />}
 

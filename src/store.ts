@@ -8,6 +8,7 @@ export type Screen =
   | { readonly kind: 'compose' }
   | { readonly kind: 'settings' }
   | { readonly kind: 'help' }
+  | { readonly kind: 'subscriptions' }
 
 export interface Draft {
   readonly key: string

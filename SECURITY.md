@@ -57,10 +57,13 @@ issue.
   as clicking it yourself.
   the button says where it goes; if that changes before you click, nothing is
   sent.
+- subscriptions unsubscribes the same way, one sender at a time and only the
+  ones you select. it lists no spam and no sender gmail did not verify, and it
+  never opens a page by itself: a sender that needs one gets a link to click.
 
 ## claude
 
-summaries, drafts and tags call `claude -p` with no tools, no mcp servers, no
+summaries, drafts, grammar fixes and tags call `claude -p` with no tools, no mcp servers, no
 settings, in an empty folder (`server/claude.ts`). demo mail never reaches
 claude.
 

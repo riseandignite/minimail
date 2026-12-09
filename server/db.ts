@@ -49,6 +49,12 @@ db.exec(`
     summary TEXT,
     PRIMARY KEY (account, thread)
   );
+  CREATE TABLE IF NOT EXISTS unsubscribes (
+    account TEXT NOT NULL,
+    address TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (account, address)
+  );
   CREATE TABLE IF NOT EXISTS snoozes (
     account TEXT NOT NULL,
     thread TEXT NOT NULL,
@@ -120,6 +126,25 @@ export const forgetSignature = (account: string): void => {
 export const signed = (account: string, body: string): string => {
   const signature = signatureOf(account)
   return signature === '' ? body : `${body}\n\n-- \n${signature}`
+}
+
+export const rememberUnsubscribe = (account: string, address: string, at: number): void => {
+  db.run(
+    'INSERT INTO unsubscribes (account, address, at) VALUES (?, ?, ?) ON CONFLICT (account, address) DO UPDATE SET at = excluded.at',
+    [account, address.toLowerCase(), at],
+  )
+}
+
+export const unsubscribedFrom = (account: string): ReadonlyMap<string, number> =>
+  new Map(
+    db
+      .query<{ address: string; at: number }, [string]>('SELECT address, at FROM unsubscribes WHERE account = ?')
+      .all(account)
+      .map((row) => [row.address, row.at]),
+  )
+
+export const forgetUnsubscribes = (account: string): void => {
+  db.run('DELETE FROM unsubscribes WHERE account = ?', [account])
 }
 
 export const toAccount = (row: AccountRow): Account => ({

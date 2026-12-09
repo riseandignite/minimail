@@ -9,6 +9,7 @@ import { Avatar, NOT_VERIFIED, unverified } from './Sender'
 import { AddressInput } from './AddressInput'
 import { Files } from './Files'
 import { Grow } from './Grow'
+import { GRAMMAR_TITLE, grammarLabel, isGrammarKey, useGrammar } from './Grammar'
 import { Signature } from './Signature'
 import { Header, type HeaderProps, type Tool } from './Header'
 
@@ -76,7 +77,7 @@ const WAYS: Readonly<Record<Unsubscribe['via'], (to: string) => string>> = {
   web: (to) => `Opens ${URL.parse(to)?.hostname ?? to} in your browser to unsubscribe.`,
 }
 
-const openOutside = (href: string): void => {
+export const openOutside = (href: string): void => {
   const link = document.createElement('a')
   link.href = href
   link.target = '_blank'
@@ -370,6 +371,7 @@ export const Reader = ({ thread, accountLabel, signature, pictures, header, onAc
   const [note, setNote] = useState<string | null>(
     frozen ? 'This thread has a draft too long to open here. Finish it in Gmail.' : start.note ?? null,
   )
+  const { grammar, checking, fix: fixGrammar, undo: undoGrammar } = useGrammar(reply, setReply, !frozen)
   const [summary, setSummary] = useState<Summary>({ status: 'idle' })
   const [unsubscribing, setUnsubscribing] = useState(false)
   const [unsubscribeProblem, setUnsubscribeProblem] = useState<string | null>(null)
@@ -397,7 +399,7 @@ export const Reader = ({ thread, accountLabel, signature, pictures, header, onAc
   }
 
   const runDraft = async () => {
-    if (busy !== null || frozen) return
+    if (busy !== null || frozen || checking) return
     setBusy('drafting')
     setNote(null)
     try {
@@ -409,7 +411,7 @@ export const Reader = ({ thread, accountLabel, signature, pictures, header, onAc
     replyForm.current?.querySelector('textarea')?.focus()
   }
 
-  const blocked = reply.trim() === '' || people.to.trim() === '' || busy !== null || reviewRecipients || loadingFiles || frozen
+  const blocked = reply.trim() === '' || people.to.trim() === '' || busy !== null || checking || reviewRecipients || loadingFiles || frozen
   const send = () => {
     if (blocked) return
     const wrong = addressProblem(people.to, 'To') ?? addressProblem(people.cc, 'Cc')
@@ -576,7 +578,7 @@ export const Reader = ({ thread, accountLabel, signature, pictures, header, onAc
               value={reply}
               placeholder={firstName ? `Reply to ${firstName}` : 'Reply'}
               disabled={frozen}
-              readOnly={busy !== null}
+              readOnly={busy !== null || checking}
               onChange={setReply}
               onKeyDown={(event) => {
                 if (!(event.metaKey || event.ctrlKey)) return
@@ -587,6 +589,10 @@ export const Reader = ({ thread, accountLabel, signature, pictures, header, onAc
                 if (event.key === 'j') {
                   event.preventDefault()
                   void runDraft()
+                }
+                if (isGrammarKey(event)) {
+                  event.preventDefault()
+                  void fixGrammar()
                 }
               }}
             />
@@ -602,9 +608,18 @@ export const Reader = ({ thread, accountLabel, signature, pictures, header, onAc
               <button type="button" title="Write the full reply from your notes (⌘J)" onClick={() => void runDraft()} disabled={busy !== null || frozen}>
                 {busy === 'drafting' ? 'Drafting…' : 'Draft'}
               </button>
+              <button
+                type="button"
+                title={GRAMMAR_TITLE}
+                onClick={() => (grammar.status === 'fixed' ? undoGrammar() : void fixGrammar())}
+                disabled={busy !== null || frozen || checking}
+              >
+                {grammarLabel(grammar)}
+              </button>
               {!note && <span className="hint">Jot a few words, then Draft writes the full reply.</span>}
             </div>
             {note && <p className="problem note">{note}</p>}
+            {grammar.status === 'note' && <p className="hint grammar-note" role="status">{grammar.text}</p>}
           </form>
         )}
         {thread.inSpam && <div className="reply-more">{forwardButton}</div>}

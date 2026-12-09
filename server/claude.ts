@@ -3,10 +3,12 @@ import { existsSync, mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { DEMO, HOME } from './db'
+import { demoGrammar, grammarAnswer, grammarInput, grammarSystem } from './grammar'
 
 const FAST_MODEL = process.env.MINIMAIL_MODEL_FAST ?? 'haiku'
 const WRITING_MODEL = process.env.MINIMAIL_MODEL_WRITING ?? 'sonnet'
 const DRAFT_MODEL = process.env.MINIMAIL_MODEL_DRAFT ?? 'haiku'
+const GRAMMAR_MODEL = process.env.MINIMAIL_MODEL_GRAMMAR ?? 'haiku'
 const TIMEOUT_MS = 120_000
 
 const findBinary = (): string | null => {
@@ -200,6 +202,12 @@ const DEMO_SUMMARY =
 
 export const summarize = (input: string): Promise<string> =>
   DEMO ? Promise.resolve(DEMO_SUMMARY) : run(WRITING_MODEL, SUMMARY_SYSTEM, input)
+
+export const fixGrammar = (text: string): Promise<string> => {
+  if (DEMO) return Promise.resolve(demoGrammar(text))
+  const mark = randomBytes(6).toString('hex')
+  return run(GRAMMAR_MODEL, grammarSystem(mark), grammarInput(text, mark)).then((answer) => grammarAnswer(answer, mark))
+}
 
 const demoDraft = (notes: string, name: string | null): string =>
   [notes.trim() || 'Thanks, that works for me.', ...(name ? ['', name] : [])].join('\n')

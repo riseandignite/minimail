@@ -14,12 +14,15 @@ import {
   type OpenIn,
   type Thread,
   type ThreadAction,
+  type Subscriptions,
   type ThreadList,
   type Unsubscribe,
   type Unsubscribed,
   type View,
 } from '../shared/types'
-import { claudeStatus, confirmJunk, draft, SUMMARY_SYSTEM, summarize, tagThreads, type TagInput } from './claude'
+import { claudeStatus, confirmJunk, draft, fixGrammar, SUMMARY_SYSTEM, summarize, tagThreads, type TagInput } from './claude'
+import { MOST_GRAMMAR_CHARS } from './grammar'
+import { bySubscription, subscriptionsOf, unsubscribedAddress } from './subscriptions'
 import {
   DEMO,
   HOME,
@@ -28,7 +31,9 @@ import {
   autoSpamEnabled,
   db,
   forgetSignature,
+  forgetUnsubscribes,
   kv,
+  rememberUnsubscribe,
   saveSignature,
   saveSummary,
   saveTag,
@@ -36,6 +41,7 @@ import {
   signed,
   tagMailEnabled,
   toAccount,
+  unsubscribedFrom,
 } from './db'
 import { demoAccounts, demoMailbox } from './demo'
 import { gmailbox, PART_ID } from './gmail'
@@ -758,11 +764,40 @@ const listen = (hostname: string, port: number) => Bun.serve({
         const fields = await body(atMost(request, 16 * 1024))
         const via = UNSUBSCRIBE_VIA.find((candidate) => candidate === fields.via)
         if (!via) throw new Refusal('Unknown way to unsubscribe.', 400)
-        const done = await mailbox.unsubscribe(knownAccount(text(fields, 'account')), threadId(fields), { via, to: text(fields, 'to') })
-        const open = done.via === 'web' ? openOutside : null
+        const account = knownAccount(text(fields, 'account'))
+        const id = threadId(fields)
+        const done = await mailbox.unsubscribe(account, id, { via, to: text(fields, 'to') })
+        if (done.via !== 'web') {
+          const thread = await mailbox.thread(account, id).catch(() => null)
+          const address = thread && unsubscribedAddress(thread)
+          if (address) rememberUnsubscribe(account, address, Date.now())
+        }
+        const open = done.via === 'web' && fields.quiet !== true ? openOutside : null
         open?.(done.to)
         const result: Unsubscribed = { ...done, opened: open !== null }
         return json(result)
+      }),
+    },
+
+    '/api/subscriptions': {
+      GET: api(async (_request, url) => {
+        const filter = url.searchParams.get('account') ?? 'all'
+        const wanted = accounts().filter((account) => filter === 'all' || account.id === filter)
+        const results = await Promise.allSettled(wanted.map((account) => mailbox.subscriptionMail(account.id)))
+        const subscriptions = results
+          .flatMap((result, index) => {
+            const account = wanted[index]
+            return result.status === 'fulfilled' && account ? subscriptionsOf(account.id, result.value, unsubscribedFrom(account.id)) : []
+          })
+          .toSorted(bySubscription)
+        const failed = results.flatMap((result, index) =>
+          result.status === 'rejected'
+            ? [`${wanted[index]?.label}: ${result.reason instanceof Error ? result.reason.message : result.reason}`]
+            : [],
+        )
+        const looked = results.reduce((sum, result) => sum + (result.status === 'fulfilled' ? result.value.length : 0), 0)
+        const answer: Subscriptions = { subscriptions, looked, ...(failed.length > 0 ? { problem: failed.join(' ') } : {}) }
+        return json(answer)
       }),
     },
 
@@ -792,6 +827,15 @@ const listen = (hostname: string, port: number) => Bun.serve({
         if (!thread) throw new Refusal('Thread not found.', 404)
         const name = signatureOf(account) === '' ? mailbox.ownerName(account) : null
         return json({ text: await draft(transcript(thread), text(fields, 'notes'), name) })
+      }),
+    },
+
+    '/api/ai/grammar': {
+      POST: api(async (request) => {
+        const written = text(await body(atMost(request, 4 * MOST_GRAMMAR_CHARS + 1024)), 'text').trim()
+        if (written === '') throw new Refusal('Write something first.', 400)
+        if (written.length > MOST_GRAMMAR_CHARS) throw new Refusal('That is too long to check in one go.', 413)
+        return json({ text: await fixGrammar(written) })
       }),
     },
 
@@ -829,6 +873,7 @@ const listen = (hostname: string, port: number) => Bun.serve({
           db.run('DELETE FROM threads WHERE account = ?', [id])
           db.run('DELETE FROM ai WHERE account = ?', [id])
           forgetSnoozes(id)
+          forgetUnsubscribes(id)
           forgetSignature(id)
         })()
         knownContacts = null

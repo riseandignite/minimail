@@ -1,6 +1,6 @@
 import { displayedReplyTarget, PAGE_SIZE } from '../shared/types'
 import type { DraftFields } from './drafts'
-import type { AccountRemoval, AppState, Attachment, Contact, OpenIn, OutgoingFile, SavedDraft, Thread, ThreadAction, ThreadList, Unsubscribe, Unsubscribed, View } from '../shared/types'
+import type { AccountRemoval, AppState, Attachment, Contact, OpenIn, OutgoingFile, SavedDraft, Subscriptions, Thread, ThreadAction, ThreadList, Unsubscribe, Unsubscribed, View } from '../shared/types'
 
 export interface Recipients {
   readonly to: string
@@ -162,8 +162,9 @@ export const api = {
       data: btoa(binary),
     }
   },
-  unsubscribe: (thread: Thread, how: Unsubscribe) =>
-    send<Unsubscribed>('/api/unsubscribe', { account: thread.account, id: thread.id, via: how.via, to: how.to }),
+  unsubscribe: (thread: Pick<Thread, 'account' | 'id'>, how: Unsubscribe, quiet = false) =>
+    send<Unsubscribed>('/api/unsubscribe', { account: thread.account, id: thread.id, via: how.via, to: how.to, ...(quiet ? { quiet: true } : {}) }),
+  subscriptions: (account: string) => call<Subscriptions>(`/api/subscriptions?${new URLSearchParams({ account })}`),
   summary: (account: string, id: string) => send<{ text: string }>('/api/ai/summary', { account, id }),
   originalUrl: (thread: Thread, message: string, pictures: boolean): string =>
     `/api/original?${new URLSearchParams({
@@ -193,6 +194,7 @@ export const api = {
   },
   draft: (account: string, id: string, notes: string) =>
     send<{ text: string }>('/api/ai/draft', { account, id, notes }),
+  grammar: (text: string) => send<{ text: string }>('/api/ai/grammar', { text }),
   saveSignature: (id: string, signature: string) => send<AppState>('/api/accounts/signature', { id, signature }),
   renameAccount: (id: string, label: string) => send<AppState>('/api/accounts/rename', { id, label }),
   removeAccount: (id: string) => send<AccountRemoval>('/api/accounts/remove', { id }),

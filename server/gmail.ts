@@ -24,6 +24,7 @@ import {
   stripQuoted,
   type Outgoing,
 } from './text'
+import { SUBSCRIPTION_QUERY, SUBSCRIPTION_THREADS } from './subscriptions'
 import { parseUnsubscribe, postOneClick, shownUnsubscribe, UnsubscribeFailed, unsubscribeLink, type StoredUnsubscribe } from './unsubscribe'
 
 
@@ -985,6 +986,10 @@ export const gmailbox: Mailbox = {
           at: message.at,
         })),
       )
+  },
+
+  async subscriptionMail(account) {
+    return (await gmailbox.list(account, 'inbox', SUBSCRIPTION_QUERY, SUBSCRIPTION_THREADS)).threads
   },
 
   ownerName(account) {

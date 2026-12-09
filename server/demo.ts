@@ -272,5 +272,9 @@ export const demoMailbox: Mailbox = {
       )
   },
 
+  async subscriptionMail(account) {
+    return threads.filter((thread) => thread.account === account && thread.unsubscribe !== undefined).map(withTag)
+  },
+
   ownerName: () => 'John',
 }

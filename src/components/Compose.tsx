@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { addressProblem } from '../../shared/addresses'
 import type { Account } from '../../shared/types'
 import type { Draft } from '../store'
 import { AddressInput } from './AddressInput'
 import { Files } from './Files'
+import { GRAMMAR_TITLE, grammarLabel, isGrammarKey, useGrammar } from './Grammar'
 import { Grow } from './Grow'
 import { Signature } from './Signature'
 import { Header, type HeaderProps } from './Header'
@@ -47,6 +48,10 @@ export const Compose = ({ draft, accounts, header, attaching, onChange, onSend, 
   const [copies, setCopies] = useState(draft.cc !== '' || draft.bcc !== '')
   const [problem, setProblem] = useState<string | null>(null)
   const ready = problemWith(draft, from !== undefined, attaching) === null
+  const latest = useRef(draft)
+  latest.current = draft
+  const { grammar, checking, fix, undo } = useGrammar(draft.body, (body) => onChange({ ...latest.current, body }))
+  const grammarTool = () => (grammar.status === 'fixed' ? undo() : void fix())
   useEffect(() => setProblem(null), [draft.to, draft.cc, draft.bcc, draft.body])
   const send = () => {
     const found = problemWith(draft, from !== undefined, attaching)
@@ -62,6 +67,7 @@ export const Compose = ({ draft, accounts, header, attaching, onChange, onSend, 
         toolsOnTop
         tools={[
           { label: 'Discard', onSelect: onDiscard },
+          { label: grammarLabel(grammar), title: GRAMMAR_TITLE, onSelect: grammarTool },
           { label: attaching ? 'Attaching…' : 'Send', keys: '⌘↵', onSelect: send, strong: ready },
         ]}
       />
@@ -75,6 +81,10 @@ export const Compose = ({ draft, accounts, header, attaching, onChange, onSend, 
           if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
             event.preventDefault()
             send()
+          }
+          if (isGrammarKey(event)) {
+            event.preventDefault()
+            void fix()
           }
         }}
       >
@@ -128,8 +138,10 @@ export const Compose = ({ draft, accounts, header, attaching, onChange, onSend, 
           value={draft.body}
           placeholder="Write"
           minRows={8}
+          readOnly={checking}
           onChange={(body) => onChange({ ...draft, body })}
         />
+        {grammar.status === 'note' && <p className="hint grammar-note" role="status">{grammar.text}</p>}
         {from && from.signature !== '' && <Signature text={from.signature} />}
         <Files files={draft.files} onChange={(files) => onChange({ ...draft, files })} />
       </form>

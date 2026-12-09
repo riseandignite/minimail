@@ -69,6 +69,7 @@ export interface Mailbox {
   unsubscribe(account: string, id: string, expected: Unsubscribe): Promise<Unsubscribe>
   saveDraft(account: string, draft: DraftToSave): Promise<SavedDraft>
   deleteDraft(account: string, id: string): Promise<void>
+  subscriptionMail(account: string): Promise<readonly Thread[]>
   ownerName(account: string): string | null
   correspondence(account: string): readonly (readonly Written[])[]
 }

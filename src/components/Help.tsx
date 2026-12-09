@@ -20,6 +20,7 @@ const KEYS: readonly (readonly [string, string])[] = [
   ['1 – 5', 'Inbox, Snoozed, Drafts, Sent, Spam'],
   ['⌘ Enter', 'Send'],
   ['⌘ J', 'Draft a reply from your notes'],
+  ['⌘ ;', 'Fix spelling and grammar in what you wrote'],
   ['?', 'This page'],
 ]
 

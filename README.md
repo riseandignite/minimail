@@ -17,13 +17,15 @@ you actually want.
   to gmail as you type, and ten seconds to undo a send.
 - snooze a thread, or have one you sent come back if nobody replies. it
   returns while minimail is running, or the next time it starts.
-- summaries, reply drafts and tags from claude, with no api key.
+- summaries, reply drafts, tags and grammar fixes from claude, with no api key.
 - the mac app counts unread conversations in the dock and notifies you of new
   ones, not of newsletters or receipts. this needs tagging on.
 - claude code, codex and other agents can search and read your mail, send it,
   or leave drafts for you to check and send.
 - mail opens as plain text, and senders can't see that you opened it.
-- unsubscribe from a newsletter in one click.
+- unsubscribe from a newsletter in one click, or open subscriptions (`⌘ k`)
+  to see every sender from the last six months and leave the ones you pick
+  at once. it remembers who you left, and flags anyone still writing after.
 - runs on your mac. no minimail server, account or analytics.
 
 ## try it
@@ -69,8 +71,10 @@ for one permission, `gmail.modify`.
 
 ## claude and agents
 
-- summaries, reply drafts (`⌘ j`) and tags run through `claude -p` on your mac,
-  so there is no api key. run `claude` once to sign in.
+- summaries, reply drafts (`⌘ j`), grammar fixes (`⌘ ;`) and tags run through
+  `claude -p` on your mac, so there is no api key. run `claude` once to sign in.
+  a grammar fix sends only what you wrote, not the thread or a forwarded
+  message, and undo fix puts your text back.
 - settings › agents lets claude code, codex and other mcp clients search, read
   and send your mail. it shows the line to paste.
 
