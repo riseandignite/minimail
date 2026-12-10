@@ -346,22 +346,14 @@ const start = async (dir: string, extraEnv: Record<string, string> = {}) => {
   return { child, origin, printed }
 }
 
-test('a key works only until the server stops, and keys older versions saved are removed', async () => {
+test('a key works only until the server stops', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'minimail-restart-'))
-  const saved = new Database(join(dir, 'minimail.db'))
-  saved.run('CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
-  saved.run("INSERT INTO kv VALUES ('secret:api-key', 'old-browser-key'), ('secret:mcp-key', 'old-agent-key')")
-  saved.close()
   try {
     const first = await start(dir)
     const old = await unlock(first.origin, first.printed)
-    expect((await fetch(first.origin + '/api/state', { headers: { [KEY_HEADER]: 'old-browser-key' } })).status).toBe(401)
     expect((await fetch(first.origin + '/api/state', { headers: { [KEY_HEADER]: old } })).status).toBe(200)
     first.child.kill()
     await first.child.exited
-    const rows = new Database(join(dir, 'minimail.db'), { readonly: true })
-      .query("SELECT key FROM kv WHERE key IN ('secret:api-key', 'secret:mcp-key')").all()
-    expect(rows).toEqual([])
 
     const second = await start(dir)
     try {

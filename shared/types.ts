@@ -86,7 +86,6 @@ export interface Subscription {
 
 export interface Subscriptions {
   readonly subscriptions: readonly Subscription[]
-  readonly looked: number
   readonly problem?: string
 }
 
@@ -169,5 +168,3 @@ export const TAGS = [
   'Cold outreach',
   'Scam',
 ] as const
-
-export type Tag = (typeof TAGS)[number]

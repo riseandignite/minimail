@@ -53,11 +53,11 @@ import { ORIGINAL_HEIGHT_SCRIPT } from './original'
 import { endHold, holdMail, mailOnHold, sendHeldNow, Undone, type HoldEnding } from './outbox'
 import { forgetSnoozes, LONGEST_SNOOZE_MS, snooze, snoozedUntil, unsnooze, wakeSnoozes } from './snooze'
 import { conversationWatcher, waitsForTag, type Waiting } from './watch'
-import { agentsEnabled, mcp, mcpMoved, setAgentsEnabled } from './mcp'
+import { agentsEnabled, mcp, setAgentsEnabled } from './mcp'
 import { cancelSignIn, finishSignIn, forget, googleClient, revoke, signInStarted, signInUrl } from './google'
 import { holdsKey, logoPass, logoPassFits, openTicket, originalPass, originalPassFits, redeem } from './lock'
 import { ReplyChanged, type FileToSend, type Mailbox, type Recipients } from './mailbox'
-import { CLIENT_SECRET, moveOldSecrets, retireOldKeys, secrets } from './secrets'
+import { CLIENT_SECRET, secrets } from './secrets'
 import { cleanPlain, mediaType, quoted, recipients, savedName, withoutMeta } from './text'
 
 const PORT = Number(process.env.PORT ?? 8787)
@@ -74,9 +74,6 @@ if (!LOOPBACK.has(HOST) && process.env.MINIMAIL_ALLOW_NETWORK !== '1') {
 
 const mailbox: Mailbox = DEMO ? demoMailbox : gmailbox
 const accounts = (): Account[] => accountRows().map(toAccount)
-
-moveOldSecrets()
-retireOldKeys()
 
 let authError: string | undefined
 let aiError: string | undefined
@@ -510,8 +507,6 @@ const listen = (hostname: string, port: number) => Bun.serve({
       }, 'page'),
     },
 
-    '/mcp': mcpMoved,
-
     '/api/settings': {
       PUT: api(async (request) => {
         const fields = await body(request)
@@ -798,8 +793,7 @@ const listen = (hostname: string, port: number) => Bun.serve({
             ? [`${wanted[index]?.label}: ${result.reason instanceof Error ? result.reason.message : result.reason}`]
             : [],
         )
-        const looked = results.reduce((sum, result) => sum + (result.status === 'fulfilled' ? result.value.length : 0), 0)
-        const answer: Subscriptions = { subscriptions, looked, ...(failed.length > 0 ? { problem: failed.join(' ') } : {}) }
+        const answer: Subscriptions = { subscriptions, ...(failed.length > 0 ? { problem: failed.join(' ') } : {}) }
         return json(answer)
       }),
     },

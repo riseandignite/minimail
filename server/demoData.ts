@@ -37,8 +37,6 @@ export interface Thread {
   readonly unread: boolean
   readonly to?: string
   readonly cc?: string
-  readonly reason?: string
-  readonly summary?: string
   readonly unsubscribe?: Unsubscribe
   readonly messages: readonly Message[]
 }
@@ -64,7 +62,7 @@ const thread = (
   unread: boolean,
   subject: string,
   messages: readonly Draft[],
-  extra: { reason?: string; summary?: string; to?: string; cc?: string; unsubscribe?: Unsubscribe } = {},
+  extra: { to?: string; cc?: string; unsubscribe?: Unsubscribe } = {},
 ): Thread => ({
   id,
   account,
@@ -127,10 +125,6 @@ export const THREADS: readonly Thread[] = [
         body: 'Hi John,\n\nThe countersigned copy is attached. The new term starts January 1 and the rate is fixed for all 24 months, as in clause 4.2.\n\nOne thing I need from you: the updated certificate of insurance before the 15th. The landlord will not release the deposit adjustment without it.\n\nMaya',
       },
     ],
-    {
-      summary:
-        'The lease is countersigned. The new term starts January 1 with the rate fixed for 24 months. Maya needs your updated certificate of insurance before the 15th.',
-    },
   ),
   thread('t2', 'studio', 'inbox', true, 'Your payout of $1,240.00 is on the way', [
     {
@@ -168,10 +162,6 @@ export const THREADS: readonly Thread[] = [
         body: 'Moved to Thursday 3pm, same room.\n\nJohn, you have the first twenty minutes for onboarding. Priya follows with the pricing page. I will send the updated invite shortly.',
       },
     ],
-    {
-      summary:
-        'The design review moved from Thursday 11am to Thursday 3pm, same room. You present onboarding for the first twenty minutes, then Priya covers the pricing page.',
-    },
   ),
   thread('t4', 'personal', 'inbox', true, 'Dinner on Saturday?', [
     {
@@ -207,10 +197,6 @@ export const THREADS: readonly Thread[] = [
         body: 'Hi John,\n\nVersion 3 is in the shared folder. Legal accepted most of our changes. Two points are still open.\n\nFirst, the liability cap. They want it at twelve months of fees and we asked for twenty-four. I think eighteen is where this lands.\n\nSecond, the termination notice. They moved it from thirty days to sixty. I am fine with sixty if we get the same in return.\n\nIf you agree on both, I will send it back tomorrow morning.\n\nPriya',
       },
     ],
-    {
-      summary:
-        'Contract v3 has two open points: the liability cap (Priya expects to settle at eighteen months of fees) and a sixty-day termination notice, which she accepts if it is mutual. She will send it back tomorrow if you agree.',
-    },
   ),
   thread('t8', 'personal', 'inbox', false, 'Your trip to Lisbon is confirmed', [
     {
@@ -286,7 +272,6 @@ export const THREADS: readonly Thread[] = [
         body: 'Hi John, I noticed your team is hiring and wondered who handles outbound. We book qualified meetings for companies like yours. Worth a quick call this week?',
       },
     ],
-    { reason: 'Cold outreach' },
   ),
   thread(
     's2',
@@ -301,7 +286,6 @@ export const THREADS: readonly Thread[] = [
         body: 'Just floating this back to the top of your inbox. Do you have fifteen minutes on Thursday?',
       },
     ],
-    { reason: 'Cold outreach' },
   ),
   thread(
     's3',
@@ -317,7 +301,7 @@ export const THREADS: readonly Thread[] = [
         original: NEWSLETTER,
       },
     ],
-    { reason: 'Newsletter', unsubscribe: { via: 'post', to: 'fieldnotes.example' } },
+    { unsubscribe: { via: 'post', to: 'fieldnotes.example' } },
   ),
   thread(
     's4',
@@ -332,7 +316,7 @@ export const THREADS: readonly Thread[] = [
         body: 'Our winter sale starts today. Sofas, shelving and lighting are reduced until the end of the month.',
       },
     ],
-    { reason: 'Promotion', unsubscribe: { via: 'mail', to: 'unsubscribe@nordhaus.example' } },
+    { unsubscribe: { via: 'mail', to: 'unsubscribe@nordhaus.example' } },
   ),
   thread(
     's5',
@@ -347,7 +331,6 @@ export const THREADS: readonly Thread[] = [
         body: 'We have three senior engineers finishing contracts this month. Would it help if I sent their profiles?',
       },
     ],
-    { reason: 'Cold outreach' },
   ),
   thread(
     's6',
@@ -362,7 +345,7 @@ export const THREADS: readonly Thread[] = [
         body: 'Your 2,300 points expire on December 31. Redeem them before then to keep their value.',
       },
     ],
-    { reason: 'Promotion', unsubscribe: { via: 'web', to: 'https://rewards.harbour.example/preferences' } },
+    { unsubscribe: { via: 'web', to: 'https://rewards.harbour.example/preferences' } },
   ),
   thread(
     's7',
@@ -379,7 +362,6 @@ export const THREADS: readonly Thread[] = [
         body: 'We noticed a sign-in from a new device. To keep your account open, confirm your details within 24 hours at \u0001harbourbank.example/confirm\u0002https://harbour-bank-verify.example/session?id=8841\u0003.',
       },
     ],
-    { reason: 'Scam' },
   ),
   thread(
     'n1',
@@ -388,7 +370,7 @@ export const THREADS: readonly Thread[] = [
     false,
     'Issue 211: Slow software',
     [{ from: 'Fieldnotes Weekly', hours: 177, body: 'This week: apps that take their time on purpose, and a map of every public bench in Oslo.' }],
-    { reason: 'Newsletter', unsubscribe: { via: 'post', to: 'fieldnotes.example' } },
+    { unsubscribe: { via: 'post', to: 'fieldnotes.example' } },
   ),
   thread(
     'n2',
@@ -397,7 +379,7 @@ export const THREADS: readonly Thread[] = [
     false,
     'Issue 210: Paper maps',
     [{ from: 'Fieldnotes Weekly', hours: 345, body: 'This week: why paper maps are selling again, and the people who still fold them right.' }],
-    { reason: 'Newsletter', unsubscribe: { via: 'post', to: 'fieldnotes.example' } },
+    { unsubscribe: { via: 'post', to: 'fieldnotes.example' } },
   ),
   thread(
     'n3',
@@ -406,7 +388,7 @@ export const THREADS: readonly Thread[] = [
     false,
     'New in: lighting for short days',
     [{ from: 'Nordhaus Furniture', hours: 220, body: 'Lamps, shades and bulbs for the darker months, with free delivery this week.' }],
-    { reason: 'Promotion', unsubscribe: { via: 'mail', to: 'unsubscribe@nordhaus.example' } },
+    { unsubscribe: { via: 'mail', to: 'unsubscribe@nordhaus.example' } },
   ),
   thread(
     'n4',
@@ -415,7 +397,7 @@ export const THREADS: readonly Thread[] = [
     false,
     'The Paper Trail: what changed in tax rules this month',
     [{ from: 'The Paper Trail', hours: 30, body: 'Three changes for freelancers, a reminder about the January deadline, and a reader question on invoices.' }],
-    { reason: 'Newsletter', unsubscribe: { via: 'post', to: 'papertrail.example' } },
+    { unsubscribe: { via: 'post', to: 'papertrail.example' } },
   ),
   thread(
     'n5',
@@ -424,7 +406,7 @@ export const THREADS: readonly Thread[] = [
     false,
     'The Paper Trail: year-end checklist',
     [{ from: 'The Paper Trail', hours: 200, body: 'Everything to file before December 31, in the order to do it.' }],
-    { reason: 'Newsletter', unsubscribe: { via: 'post', to: 'papertrail.example' } },
+    { unsubscribe: { via: 'post', to: 'papertrail.example' } },
   ),
   thread(
     'n6',
@@ -433,7 +415,7 @@ export const THREADS: readonly Thread[] = [
     false,
     'Last chance: 20% off frames',
     [{ from: 'Studio Supply Co', hours: 120, body: 'Our frame sale ends Sunday. Every size, every finish.' }],
-    { reason: 'Promotion', unsubscribe: { via: 'mail', to: 'leave@studiosupply.example' } },
+    { unsubscribe: { via: 'mail', to: 'leave@studiosupply.example' } },
   ),
 
   thread('o1', 'work', 'sent', false, 'Onboarding flow, notes before Thursday', [

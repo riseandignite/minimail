@@ -15,11 +15,6 @@ const fail = (message: string): never => {
   process.exit(1)
 }
 
-const option = (name: string): string | undefined => {
-  const index = process.argv.indexOf(name)
-  return index === -1 ? undefined : process.argv[index + 1]
-}
-
 const isWritable = (folder: string): boolean => {
   try {
     accessSync(folder, constants.W_OK)
@@ -53,9 +48,8 @@ const built = join(ROOT, 'build', `stable-macos-${arch}`, 'Minimail.app')
 if (process.platform !== 'darwin') fail('the Mac app installs only on a Mac.')
 if (!existsSync(built)) fail(`nothing built at ${built}. Run "bun run app:build" first.`)
 
-const chosen = option('--to')
 const systemApps = '/Applications'
-const folder = chosen ? resolve(chosen) : isWritable(systemApps) ? systemApps : join(homedir(), 'Applications')
+const folder = isWritable(systemApps) ? systemApps : join(homedir(), 'Applications')
 mkdirSync(folder, { recursive: true })
 const target = join(folder, 'Minimail.app')
 
@@ -69,7 +63,5 @@ rmSync(target, { recursive: true, force: true })
 if (!run(['/usr/bin/ditto', built, target]).ok) fail(`could not copy the app to ${target}.`)
 console.log(`Installed ${target}`)
 
-if (!process.argv.includes('--no-open')) {
-  run(['/usr/bin/open', target])
-  console.log('Opened Minimail.')
-}
+run(['/usr/bin/open', target])
+console.log('Opened Minimail.')

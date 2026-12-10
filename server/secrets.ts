@@ -84,34 +84,3 @@ export const secrets = createSecretStore(nativeKeychain, preferKeychain)
 
 export const CLIENT_SECRET = 'google-client-secret'
 export const refreshTokenOf = (account: string): string => `gmail ${account}`
-
-export const moveOldSecrets = (): void => {
-  if (DEMO) return
-  let moved = 0
-  const oldClientSecret = kv.get('google_client_secret')
-  if (oldClientSecret !== null) {
-    secrets.set(CLIENT_SECRET, oldClientSecret)
-    db.run('DELETE FROM kv WHERE key = ?', ['google_client_secret'])
-    moved++
-  }
-  const rows = db
-    .query<{ id: string; refresh_token: string }, []>("SELECT id, refresh_token FROM accounts WHERE refresh_token != ''")
-    .all()
-  for (const row of rows) {
-    secrets.set(refreshTokenOf(row.id), row.refresh_token)
-    db.run("UPDATE accounts SET refresh_token = '', access_token = NULL, expires_at = 0 WHERE id = ?", [row.id])
-    moved++
-  }
-  if (moved > 0) db.exec('VACUUM')
-}
-
-export const retireOldKeys = (): void => {
-  if (DEMO || kv.flag('old_keys_retired', false)) return
-  try {
-    secrets.remove('api-key')
-    secrets.remove('mcp-key')
-    kv.set('old_keys_retired', '1')
-  } catch (error) {
-    console.error(`Could not remove the keys older versions saved: ${error instanceof Error ? error.message : String(error)}`)
-  }
-}

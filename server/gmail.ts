@@ -624,19 +624,6 @@ const lastAtOf = (thread: StoredThread): number => thread.messages[thread.messag
 
 const latestFirst = (a: StoredThread, b: StoredThread): number => lastAtOf(b) - lastAtOf(a)
 
-const mapLimit = async <T, R>(items: readonly T[], limit: number, task: (item: T) => Promise<R>): Promise<R[]> => {
-  const results = new Array<R>(items.length)
-  let next = 0
-  const worker = async (): Promise<void> => {
-    while (next < items.length) {
-      const index = next++
-      results[index] = await task(items[index] as T)
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
-  return results
-}
-
 const LABEL: Readonly<Record<Exclude<View, 'snoozed'>, string>> = { inbox: 'INBOX', spam: 'SPAM', sent: 'SENT', drafts: 'DRAFT' }
 
 const CHANGES: Readonly<Record<ThreadAction, { addLabelIds: string[]; removeLabelIds: string[] }>> = {
@@ -748,7 +735,7 @@ const stillSnoozed = (list: ThreadList): ThreadList => ({
 
 const listSnoozed = async (account: string): Promise<ThreadList> => {
   const reached = await Promise.all([
-    mapLimit(snoozesOf(account), 8, (entry) => current(account, entry.thread).catch(() => null)),
+    Promise.all(snoozesOf(account).map((entry) => current(account, entry.thread).catch(() => null))),
     inboxUnread(account),
   ]).catch(nullIfUnreachable)
   if (reached === null) return stillSnoozed(savedList(account, savedView(account, 'snoozed', Infinity)))
@@ -776,12 +763,12 @@ export const gmailbox: Mailbox = {
     })
     if (reached === null) return savedList(account, query === '' ? savedView(account, view, limit) : searchCache(account, query, limit))
     const [listing, unread] = reached
-    const read = await mapLimit(listing.threads ?? [], 8, (item) => load(account, item.id, item.historyId).catch(() => null))
+    const read = await Promise.all((listing.threads ?? []).map((item) => load(account, item.id, item.historyId).catch(() => null)))
     const found = read.filter((thread) => thread !== null)
     const lost = read.length - found.length
     const seen = new Set(found.map((thread) => thread.id))
     const candidates = plain ? searchCache(account, query, limit).filter((thread) => !seen.has(thread.id)) : []
-    const checked = await mapLimit(candidates, 8, (thread) => current(account, thread.id).catch(() => null))
+    const checked = await Promise.all(candidates.map((thread) => current(account, thread.id).catch(() => null)))
     const local = checked.flatMap((thread) => (thread && !trashed(thread) ? [thread] : []))
     const stored = [...found, ...local]
     await withDraftIds(account, stored)

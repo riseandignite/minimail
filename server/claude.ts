@@ -6,10 +6,10 @@ import { DEMO, HOME } from './db'
 import { demoGrammar, grammarAnswer, grammarInput, grammarSystem } from './grammar'
 import { CLAUDE_TIMEOUT_MS } from './timeouts'
 
-const FAST_MODEL = process.env.MINIMAIL_MODEL_FAST ?? 'haiku'
-const WRITING_MODEL = process.env.MINIMAIL_MODEL_WRITING ?? 'sonnet'
-const DRAFT_MODEL = process.env.MINIMAIL_MODEL_DRAFT ?? 'haiku'
-const GRAMMAR_MODEL = process.env.MINIMAIL_MODEL_GRAMMAR ?? 'haiku'
+const FAST_MODEL = 'haiku'
+const WRITING_MODEL = 'sonnet'
+const DRAFT_MODEL = 'haiku'
+const GRAMMAR_MODEL = 'haiku'
 
 const findBinary = (): string | null => {
   const candidates = [

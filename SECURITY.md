@@ -78,9 +78,6 @@ each message to minimail's own server through a unix socket in `~/.minimail`.
 - turning agents off in settings locks every agent out at once.
 - `reply_to_thread` needs the recipient and message `read_thread` showed. if
   the thread changed since, nothing is sent.
-- versions before this one took agents at `http://127.0.0.1:8790/mcp` with a
-  key. that address now only says to add minimail again, and the old key is
-  deleted.
 - mail is written by strangers. an agent with your shell that reads it can be
   talked into sending or forwarding things. the tools tell the agent to treat
   mail as data, which helps but is not a wall: watch what it sends.

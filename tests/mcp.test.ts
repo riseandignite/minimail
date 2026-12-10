@@ -69,13 +69,6 @@ const lastSent = (dir: string): string =>
   Buffer.from(JSON.parse(readFileSync(join(dir, 'sent'), 'utf8').trim().split('\n').at(-1)!).raw, 'base64url').toString()
 
 test('agents reach Minimail only through a socket only its owner can open, and only when switched on', () => withServer(async (_dir, origin) => {
-  const old = await fetch(origin + '/mcp', {
-    method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer anything' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
-  })
-  expect(old.status).toBe(410)
-  expect((await old.json()).error.message).toContain('no longer')
-
   const { socket } = await switchOn(origin)
   expect(statSync(socket).isSocket()).toBe(true)
   expect(statSync(socket).mode & 0o777).toBe(0o600)

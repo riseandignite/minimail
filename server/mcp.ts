@@ -379,16 +379,6 @@ const answer = async (context: McpContext, message: unknown): Promise<object | n
 const reply = (body: unknown, status = 200): Response =>
   Response.json(body, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } })
 
-export const mcpMoved = (): Response =>
-  reply(
-    rpcError(
-      null,
-      -32000,
-      "Minimail no longer takes agents at this address. Remove this server from your agent and add it again with the command in Minimail's settings.",
-    ),
-    410,
-  )
-
 export const mcp = (context: McpContext) => async (request: Request): Promise<Response> => {
   if (!agentsEnabled()) {
     return reply(rpcError(null, -32000, 'Agents are switched off. Turn on "Let agents use your mail" in Minimail\'s settings.'), 403)
