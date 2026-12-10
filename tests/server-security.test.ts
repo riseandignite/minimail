@@ -403,6 +403,42 @@ test('demo mail never reaches the Claude login on this Mac', async () => {
   }
 })
 
+test('a list for an account or mailbox that does not exist is refused, not shown empty', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'minimail-demo-'))
+  const demo = await start(dir, { MINIMAIL_DEMO: '1' })
+  try {
+    const list = (view: string, account: string) => fetch(demo.origin + '/api/threads?' + new URLSearchParams({ view, account, q: '' }))
+    expect((await list('inbox', 'nobody@example.com')).status).toBe(400)
+    expect((await list('archive', 'all')).status).toBe(400)
+    expect((await list('spam', 'all')).status).toBe(200)
+  } finally {
+    demo.child.kill()
+    await demo.child.exited
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('demo accounts can be renamed and removed like real ones', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'minimail-demo-'))
+  const demo = await start(dir, { MINIMAIL_DEMO: '1' })
+  try {
+    const post = (path: string, body: object) => fetch(demo.origin + '/api/' + path, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    })
+    const before = await (await fetch(demo.origin + '/api/state')).json() as AppState
+    const [first, second] = before.accounts
+    const renamed = await (await post('accounts/rename', { id: first!.id, label: 'home' })).json() as AppState
+    expect(renamed.accounts.find((account) => account.id === first!.id)?.label).toBe('home')
+    const removed = await (await post('accounts/remove', { id: second!.id })).json() as { app: AppState }
+    expect(removed.app.accounts.map((account) => account.id)).not.toContain(second!.id)
+    expect(removed.app.accounts).toHaveLength(before.accounts.length - 1)
+  } finally {
+    demo.child.kill()
+    await demo.child.exited
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('sent mail waits out the undo time on the server, so closing the page does not lose it', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'minimail-held-'))
   const demo = await start(dir, { MINIMAIL_DEMO: '1' })

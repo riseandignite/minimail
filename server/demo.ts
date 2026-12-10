@@ -1,17 +1,10 @@
-import { PAGE_SIZE, type Account, type Attachment, type DraftContent, type Thread, type ThreadAction, type View } from '../shared/types'
-import { DEMO, aiRow, saveTag } from './db'
+import { PAGE_SIZE, type Attachment, type DraftContent, type Thread, type ThreadAction, type View } from '../shared/types'
+import { DEMO, aiRow, db, saveTag } from './db'
 import { ACCOUNTS, THREADS, type Thread as DemoThread } from './demoData'
 import { checkReplyTarget, checkUnsubscribe } from './mailbox'
 import { matchesQuery } from './search'
 import { snoozedUntil } from './snooze'
 import type { DraftToSave, FileToSend, Mailbox } from './mailbox'
-
-export const demoAccounts: readonly Account[] = ACCOUNTS.map(({ id, label, email }) => ({
-  id,
-  label,
-  email,
-  signature: '',
-}))
 
 const TAGGED: Readonly<Record<string, string>> = {
   t1: 'Conversation',
@@ -88,6 +81,9 @@ const fromDemo = (thread: DemoThread): Thread => {
 let threads: Thread[] = THREADS.map(fromDemo)
 
 if (DEMO) {
+  ACCOUNTS.forEach(({ id, email, label }, order) =>
+    db.run("INSERT INTO accounts (id, email, label, refresh_token, added_at) VALUES (?, ?, ?, '', ?)", [id, email, label, order]),
+  )
   for (const [id, tag] of Object.entries(TAGGED)) {
     const thread = threads.find((candidate) => candidate.id === id)
     if (thread) saveTag(thread.account, id, tag, IN_SPAM.has(id))

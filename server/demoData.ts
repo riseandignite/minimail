@@ -16,9 +16,6 @@ export const ACCOUNTS: readonly Account[] = [
   account('studio', 'hello@studio.example'),
 ]
 
-export const accountLabel = (id: AccountId): string =>
-  ACCOUNTS.find((account) => account.id === id)?.label ?? id
-
 export type Place = 'inbox' | 'screened' | 'sent' | 'archive' | 'spam'
 
 export interface Message {

@@ -44,7 +44,7 @@ import {
   toAccount,
   unsubscribedFrom,
 } from './db'
-import { demoAccounts, demoMailbox } from './demo'
+import { demoMailbox } from './demo'
 import { gmailbox, PART_ID } from './gmail'
 import { rankContacts } from './contacts'
 import { lastAt, listedUpTo } from './merge'
@@ -73,8 +73,7 @@ if (!LOOPBACK.has(HOST) && process.env.MINIMAIL_ALLOW_NETWORK !== '1') {
 }
 
 const mailbox: Mailbox = DEMO ? demoMailbox : gmailbox
-const accounts = (): Account[] =>
-  DEMO ? demoAccounts.map((account) => ({ ...account, signature: signatureOf(account.id) })) : accountRows().map(toAccount)
+const accounts = (): Account[] => accountRows().map(toAccount)
 
 moveOldSecrets()
 retireOldKeys()
@@ -538,8 +537,10 @@ const listen = (hostname: string, port: number) => Bun.serve({
 
     '/api/threads': {
       GET: api(async (_request, url) => {
-        const view = VIEWS.find((candidate) => candidate === url.searchParams.get('view')) ?? 'inbox'
+        const view = VIEWS.find((candidate) => candidate === (url.searchParams.get('view') ?? 'inbox'))
+        if (!view) throw new Refusal('Unknown mailbox.', 400)
         const filter = url.searchParams.get('account') ?? 'all'
+        if (filter !== 'all') knownAccount(filter)
         const query = (url.searchParams.get('q') ?? '').trim()
         const limit = listLimit(url.searchParams.get('limit'))
         const wanted = accounts().filter((account) => filter === 'all' || account.id === filter)
