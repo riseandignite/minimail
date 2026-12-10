@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { batchAnswers } from '../server/batch'
 import { callSummary, countCall, keepCallLog, routeOf, takeCallCounts, unitsOf } from '../server/gmailCalls'
 
 test('a Gmail path is counted by its shape, not its ids', () => {
@@ -33,4 +34,16 @@ test('each summary is kept with its time, and only the latest lines are kept', (
   keepCallLog(file, 'second', new Date('2026-12-10T10:10:00Z'), 2)
   keepCallLog(file, 'third', new Date('2026-12-10T10:20:00Z'), 2)
   expect(readFileSync(file, 'utf8')).toBe('2026-12-10T10:10:00.000Z second\n2026-12-10T10:20:00.000Z third\n')
+})
+
+test('a batch answer is matched to what was asked by its part, whatever order Gmail sends them in', () => {
+  const part = (index: number, status: string, body: string) =>
+    `--batch_X\r\nContent-Type: application/http\r\nContent-ID: <response-item${index}>\r\n\r\nHTTP/1.1 ${status}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${body}\r\n`
+  const text = part(1, '404 Not Found', '{"error":{}}') + part(0, '200 OK', '{"id":"a"}') + '--batch_X--\r\n'
+  expect(batchAnswers(text, 'multipart/mixed; boundary=batch_X', 3)).toEqual([
+    { status: 200, body: '{"id":"a"}' },
+    { status: 404, body: '{"error":{}}' },
+    null,
+  ])
+  expect(batchAnswers(text, 'text/plain', 1)).toEqual([null])
 })

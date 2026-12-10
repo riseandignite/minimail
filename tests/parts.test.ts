@@ -1,5 +1,6 @@
 import { displayedReplyTarget } from '../shared/types'
 import { expect, mock, test } from 'bun:test'
+import { batchThrough } from './fixtures/batch'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -96,7 +97,8 @@ class GmailError extends Error {
 const owner = (messageId: string): FakeThread | undefined =>
   [...THREADS.values()].find((candidate) => candidate.messages.some((each) => each.id === messageId))
 
-mock.module('../server/google', () => ({
+mock.module('../server/google', () => {
+  const google = {
   GmailError,
   gmailUpload: async (_account: string, path: string, metadata: { message?: { threadId?: string } }, body: Uint8Array) => {
     const raw = Buffer.from(body).toString()
@@ -129,7 +131,9 @@ mock.module('../server/google', () => ({
     if (!found) throw new GmailError(404, 'Gmail said 404')
     return path.includes('format=minimal') ? { historyId: found.historyId } : structuredClone(found)
   },
-}))
+  }
+  return { ...google, gmailBatch: batchThrough(google.gmail) }
+})
 
 const { gmailbox } = await import('../server/gmail')
 const { db } = await import('../server/db')

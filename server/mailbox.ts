@@ -45,6 +45,8 @@ export interface FromEach<T> {
   readonly failed: readonly { readonly account: Account; readonly reason: string }[]
 }
 
+export const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+
 export const fromEach = async <T>(accounts: readonly Account[], work: (account: string) => Promise<T>): Promise<FromEach<T>> => {
   const results = await Promise.allSettled(accounts.map((account) => work(account.id)))
   return {
@@ -54,7 +56,7 @@ export const fromEach = async <T>(accounts: readonly Account[], work: (account: 
     }),
     failed: accounts.flatMap((account, index) => {
       const result = results[index]
-      return result?.status === 'rejected' ? [{ account, reason: result.reason instanceof Error ? result.reason.message : String(result.reason) }] : []
+      return result?.status === 'rejected' ? [{ account, reason: reasonOf(result.reason) }] : []
     }),
   }
 }

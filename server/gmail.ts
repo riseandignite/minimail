@@ -1,9 +1,10 @@
 import { PAGE_SIZE, type Attachment, type DraftContent, type Message, type Thread, type ThreadAction, type ThreadList, type Unsubscribe, type View } from '../shared/types'
 import { accountRow, aiRow, db } from './db'
 import { snoozesOf } from './snooze'
-import { MailLimit, LIMITED_BODY } from './mailLimits'
+import { MailLimit, LIMITED_BODY, MOST_MAIL_BYTES } from './mailLimits'
 import { logoDomain } from './logos'
-import { gmail, GmailError, gmailUpload } from './google'
+import type { BatchAnswer } from './batch'
+import { gmail, gmailBatch, GmailError, gmailUpload } from './google'
 import { checkReplyTarget, checkUnsubscribe } from './mailbox'
 import { isPlainQuery, matchesQuery, words } from './search'
 import type { AttachmentFile, Mailbox, NewMail } from './mailbox'
@@ -581,17 +582,7 @@ const load = async (account: string, id: string, historyId?: string): Promise<St
   return next
 }
 
-const fetchThread = async (account: string, id: string, historyId?: string): Promise<StoredThread> => {
-  let stored: StoredThread
-  let revision = historyId ?? ''
-  try {
-    const raw = await gmail<GmailThread>(account, `/threads/${encodeURIComponent(id)}?format=full`)
-    stored = toStored(raw)
-    revision = raw.historyId
-  } catch (error) {
-    if (!(error instanceof MailLimit)) throw error
-    stored = limitedThread(id)
-  }
+const keepThread = (account: string, id: string, revision: string, stored: StoredThread): StoredThread => {
   if (!accountRow(account)) throw new Error('Account was disconnected.')
   db.run(
     `INSERT INTO threads (account, id, history_id, json) VALUES (?, ?, ?, ?)
@@ -599,6 +590,54 @@ const fetchThread = async (account: string, id: string, historyId?: string): Pro
     [account, id, revision, JSON.stringify(stored)],
   )
   return stored
+}
+
+const threadPath = (id: string): string => `/threads/${encodeURIComponent(id)}?format=full`
+
+const fetchThread = async (account: string, id: string, historyId?: string): Promise<StoredThread> => {
+  try {
+    const raw = await gmail<GmailThread>(account, threadPath(id))
+    return keepThread(account, id, raw.historyId, toStored(raw))
+  } catch (error) {
+    if (!(error instanceof MailLimit)) throw error
+    return keepThread(account, id, historyId ?? '', limitedThread(id))
+  }
+}
+
+const fromBatch = (account: string, item: ListedThread, answer: BatchAnswer | null): Promise<StoredThread> => {
+  if (answer?.status === 404) return Promise.reject(new GmailError(404, 'Gmail said 404'))
+  if (answer?.status !== 200) return fetchThread(account, item.id, item.historyId)
+  if (answer.body.length > MOST_MAIL_BYTES) return Promise.resolve(keepThread(account, item.id, item.historyId, limitedThread(item.id)))
+  try {
+    const raw = JSON.parse(answer.body) as GmailThread
+    return Promise.resolve(keepThread(account, item.id, raw.historyId, toStored(raw)))
+  } catch (error) {
+    if (error instanceof MailLimit) return Promise.resolve(keepThread(account, item.id, item.historyId, limitedThread(item.id)))
+    return Promise.reject(error)
+  }
+}
+
+const MOST_IN_BATCH = 50
+
+const fetchMissing = (account: string, items: readonly ListedThread[]): void => {
+  const missing = items.filter(
+    (item) => cached(account, item.id)?.historyId !== item.historyId && !loading.has(JSON.stringify([account, item.id, item.historyId])),
+  )
+  if (missing.length < 2) return
+  for (let start = 0; start < missing.length; start += MOST_IN_BATCH) {
+    const chunk = missing.slice(start, start + MOST_IN_BATCH)
+    const answers = gmailBatch(account, chunk.map((item) => threadPath(item.id)))
+    chunk.forEach((item, index) => {
+      const key = JSON.stringify([account, item.id, item.historyId])
+      const next = answers
+        .then(
+          (all) => fromBatch(account, item, all[index] ?? null),
+          () => fetchThread(account, item.id, item.historyId),
+        )
+        .finally(() => loading.delete(key))
+      loading.set(key, next)
+    })
+  }
 }
 
 const forgetThread = (account: string, id: string): void => {
@@ -811,7 +850,8 @@ const listSnoozed = async (account: string): Promise<ThreadList> => {
   return stillSnoozed({ threads: stored.map((thread) => toThread(account, thread)), unread })
 }
 
-type Listing = { threads?: { id: string; historyId: string }[]; nextPageToken?: string }
+type ListedThread = { readonly id: string; readonly historyId: string }
+type Listing = { threads?: ListedThread[]; nextPageToken?: string }
 
 const listFromGmail = async (account: string, view: View, query: string, limit: number): Promise<ThreadList> => {
   if (view === 'snoozed' && query === '') return listSnoozed(account)
@@ -828,6 +868,7 @@ const listFromGmail = async (account: string, view: View, query: string, limit: 
   })
   if (reached === null) return savedList(account, query === '' ? savedView(account, view, limit) : searchCache(account, query, limit))
   const [listing, unread] = reached
+  fetchMissing(account, listing.threads ?? [])
   const read = await Promise.all((listing.threads ?? []).map((item) => load(account, item.id, item.historyId).catch(() => null)))
   const found = read.filter((thread) => thread !== null)
   const lost = read.length - found.length

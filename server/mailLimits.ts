@@ -3,7 +3,12 @@ export class MailLimit extends Error {
   constructor() { super(LIMITED_BODY) }
 }
 
-export const readMailJson = async <T>(response: Response, limit = 8 * 1024 * 1024): Promise<T> => {
+export const MOST_MAIL_BYTES = 8 * 1024 * 1024
+
+export const readMailJson = async <T>(response: Response, limit = MOST_MAIL_BYTES): Promise<T> =>
+  JSON.parse(await readMailText(response, limit)) as T
+
+export const readMailText = async (response: Response, limit: number): Promise<string> => {
   const reader = response.body?.getReader()
   if (!reader) throw new Error('Gmail returned an empty response.')
   let buffer = new Uint8Array(0)
@@ -23,7 +28,7 @@ export const readMailJson = async <T>(response: Response, limit = 8 * 1024 * 102
       buffer.set(value, bytes)
       bytes = next
     }
-    return JSON.parse(new TextDecoder().decode(buffer.subarray(0, bytes))) as T
+    return new TextDecoder().decode(buffer.subarray(0, bytes))
   } catch (error) {
     await reader.cancel().catch(() => undefined)
     throw error

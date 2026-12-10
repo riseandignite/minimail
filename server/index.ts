@@ -47,7 +47,7 @@ import {
 import { demoMailbox } from './demo'
 import { gmailbox, PART_ID } from './gmail'
 import { rankContacts } from './contacts'
-import { lastAt, listedUpTo } from './merge'
+import { lastAt, listedUpTo, listInShares, type Shares } from './merge'
 import { logo } from './logos'
 import { ORIGINAL_HEIGHT_SCRIPT } from './original'
 import { endHold, holdMail, mailOnHold, sendHeldNow, Undone, type HoldEnding } from './outbox'
@@ -57,7 +57,7 @@ import { agentsEnabled, mcp, setAgentsEnabled } from './mcp'
 import { cancelSignIn, finishSignIn, forget, googleClient, revoke, signInStarted, signInUrl } from './google'
 import { holdsKey, logoPass, logoPassFits, openTicket, originalPass, originalPassFits, redeem } from './lock'
 import { callSummary, keepCallLog, takeCallCounts } from './gmailCalls'
-import { fromEach, ReplyChanged, type FileToSend, type Mailbox, type Recipients } from './mailbox'
+import { fromEach, reasonOf, type FromEach, ReplyChanged, type FileToSend, type Mailbox, type Recipients } from './mailbox'
 import { CLIENT_SECRET, secrets } from './secrets'
 import { cleanPlain, mediaType, quoted, recipients, savedName, withoutMeta } from './text'
 
@@ -373,6 +373,24 @@ const held = async <T>(fields: Record<string, unknown>, send: () => Promise<T>):
   }
 }
 
+const sharesFor = new Map<string, Shares>()
+
+const listEach = async (wanted: readonly Account[], view: View, query: string, limit: number, bySnooze: boolean): Promise<FromEach<ThreadList>> => {
+  if (wanted.length < 2 || bySnooze) return fromEach(wanted, (account) => mailbox.list(account, view, query, limit))
+  const key = JSON.stringify([view, query])
+  const { done, failed, shares } = await listInShares(wanted, limit, sharesFor.get(key), (account, size) => mailbox.list(account, view, query, size))
+  sharesFor.set(key, shares)
+  return {
+    done: wanted.flatMap((account) => {
+      const value = done.get(account)
+      return value ? [{ account, value }] : []
+    }),
+    failed: wanted.flatMap((account) =>
+      failed.has(account) ? [{ account, reason: reasonOf(failed.get(account)) }] : [],
+    ),
+  }
+}
+
 const knownAccount = (id: string): string => {
   if (!accounts().some((account) => account.id === id)) throw new Refusal('Unknown account.', 400)
   return id
@@ -538,13 +556,13 @@ const listen = (hostname: string, port: number) => Bun.serve({
         const query = (url.searchParams.get('q') ?? '').trim()
         const limit = listLimit(url.searchParams.get('limit'))
         const wanted = accounts().filter((account) => filter === 'all' || account.id === filter)
-        const { done, failed: unreached } = await fromEach(wanted, (account) => mailbox.list(account, view, query, limit))
+        const bySnooze = view === 'snoozed' && query === ''
+        const { done, failed: unreached } = await listEach(wanted, view, query, limit, bySnooze)
         const loaded = done.map(({ value }) => value)
         const failed = [
           ...unreached.map(({ account, reason }) => `${account.label}: ${reason}`),
           ...loaded.flatMap((list) => (list.problem ? [list.problem] : [])),
         ]
-        const bySnooze = view === 'snoozed' && query === ''
         const cutoff = bySnooze ? 0 : listedUpTo(loaded)
         const threads = loaded
           .flatMap((list) => list.threads)

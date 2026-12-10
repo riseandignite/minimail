@@ -1,5 +1,6 @@
 import { displayedReplyTarget } from '../shared/types'
 import { expect, mock, test } from 'bun:test'
+import { batches, batchThrough } from './fixtures/batch'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -262,6 +263,7 @@ const fetched: string[] = []
 const network: { offline: boolean; inboxUnread: number; tooBig: string | null; history: number; historyGone: boolean } = {
   offline: false, inboxUnread: 0, tooBig: null, history: 1, historyGone: false,
 }
+const throttled = new Set<string>()
 const asked: string[] = []
 
 const { MailLimit } = await import('../server/mailLimits')
@@ -270,7 +272,8 @@ class GmailError extends Error {
   constructor(readonly status: number, message: string) { super(message) }
 }
 
-mock.module('../server/google', () => ({
+mock.module('../server/google', () => {
+  const google = {
   GmailError,
   gmailUpload: async (_account: string, path: string, metadata: object, message: Uint8Array, method?: string) => {
     const text = Buffer.from(message).toString()
@@ -321,11 +324,14 @@ mock.module('../server/google', () => ({
     const found = THREADS.find((candidate) => candidate.id === id)
     if (!found) throw new GmailError(404, 'Gmail said 404')
     fetched.push(id)
+    if (throttled.delete(id)) throw new GmailError(429, 'Gmail said 429: Too many requests')
     if (network.tooBig === id) throw new MailLimit()
     await Bun.sleep(5)
     return found
   },
-}))
+  }
+  return { ...google, gmailBatch: batchThrough(google.gmail) }
+})
 
 const { gmailbox, SAVED_MAIL } = await import('../server/gmail')
 const { db } = await import('../server/db')
@@ -1011,4 +1017,18 @@ test('when Gmail no longer has the history asked about, the list starts over', a
   } finally {
     network.historyGone = false
   }
+})
+
+test('conversations a list does not have yet are fetched in one batch, and a throttled one again on its own', async () => {
+  const missing = ['honest', 'spoof', 'drafted']
+  for (const id of missing) db.run('DELETE FROM threads WHERE account = ? AND id = ?', [ME, id])
+  network.history += 1
+  throttled.add('spoof')
+  batches.length = 0
+  fetched.length = 0
+  const fresh = await gmailbox.list(ME, 'inbox', '')
+  expect(batches).toEqual([missing.length])
+  expect(fetched.toSorted()).toEqual(['drafted', 'honest', 'spoof', 'spoof'])
+  expect(fresh.threads.find((thread) => thread.id === 'spoof')).toBeDefined()
+  expect(fresh.problem).toBeUndefined()
 })

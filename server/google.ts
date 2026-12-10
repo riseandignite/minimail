@@ -1,6 +1,7 @@
+import { batchAnswers, type BatchAnswer } from './batch'
 import { countCall } from './gmailCalls'
 import { createPace } from './gmailPace'
-import { readMailJson } from './mailLimits'
+import { readMailJson, readMailText } from './mailLimits'
 import { accountRow, db, kv, type AccountRow } from './db'
 import { CLIENT_SECRET, refreshTokenOf, secrets } from './secrets'
 
@@ -10,6 +11,8 @@ const REVOKE_URL = 'https://oauth2.googleapis.com/revoke'
 const SCOPE = 'https://www.googleapis.com/auth/gmail.modify'
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me'
 const GMAIL_UPLOAD = 'https://gmail.googleapis.com/upload/gmail/v1/users/me'
+const GMAIL_BATCH = 'https://gmail.googleapis.com/batch/gmail/v1'
+const BATCH_PATH = '/gmail/v1/users/me'
 
 interface Client {
   readonly id: string
@@ -220,4 +223,28 @@ export const gmail = async <T>(
   }
   if (response.status === 204) return undefined as T
   return readMailJson<T>(response, limit)
+}
+
+const BATCH_BOUNDARY = 'minimail-batch'
+const MOST_BATCH_BYTES = 32 * 1024 * 1024
+
+export const gmailBatch = async (account: string, paths: readonly string[]): Promise<readonly (BatchAnswer | null)[]> => {
+  const body =
+    paths
+      .map((path, index) => `--${BATCH_BOUNDARY}\r\nContent-Type: application/http\r\nContent-ID: <item${index}>\r\n\r\nGET ${BATCH_PATH}${path}\r\n\r\n`)
+      .join('') + `--${BATCH_BOUNDARY}--\r\n`
+  const call = async (token: string): Promise<Response> => {
+    for (const path of paths) countCall('GET', path)
+    return fetch(GMAIL_BATCH, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': `multipart/mixed; boundary=${BATCH_BOUNDARY}` },
+      body,
+    })
+  }
+  const attempt = (force: boolean) => async () => call(await accessToken(account, force))
+  let response = await pace(account, attempt(false))
+  if (response.status === 401) response = await pace(account, attempt(true))
+  if (!response.ok) throw new GmailError(response.status, `Gmail said ${response.status}: ${response.statusText}`)
+  const text = await readMailText(response, MOST_BATCH_BYTES)
+  return batchAnswers(text, response.headers.get('Content-Type') ?? '', paths.length)
 }

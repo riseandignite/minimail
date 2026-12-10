@@ -24,6 +24,8 @@ interface Props {
   readonly more: { readonly loading: boolean; readonly onMore: () => void } | null
 }
 
+const LOAD_AHEAD_PX = 1200
+
 const More = ({ loading, onMore }: { readonly loading: boolean; readonly onMore: () => void }) => {
   const button = useRef<HTMLButtonElement>(null)
   const latest = useRef(onMore)
@@ -32,9 +34,12 @@ const More = ({ loading, onMore }: { readonly loading: boolean; readonly onMore:
   useEffect(() => {
     const target = button.current
     if (!target || loading) return
-    const watcher = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) latest.current()
-    })
+    const watcher = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) latest.current()
+      },
+      { rootMargin: `0px 0px ${LOAD_AHEAD_PX}px 0px` },
+    )
     watcher.observe(target)
     return () => watcher.disconnect()
   }, [loading])
