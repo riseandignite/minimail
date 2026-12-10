@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { Thread, ThreadList } from '../shared/types'
-import { escapeStep, forwardDraft, initialState, noMatchesText, reduce, searchLabel, withPending, type State } from '../src/store'
+import { escapeStep, forwardDraft, initialState, noMatchesText, reduce, searchLabel, withOutgoing, withPending, type State } from '../src/store'
 
 const thread = (id: string, unread: boolean): Thread => ({
   id,
@@ -38,14 +38,24 @@ test('the cursor follows a thread after an archive takes the one above it out', 
   const list: ThreadList = { threads: [thread('A', false), thread('B', false), thread('C', true)], unread: 1 }
   let state: State = { ...initialState(), list, cursor: 1 }
   state = reduce(state, { type: 'acted', account: 'a', id: 'B', action: 'archive' })
-  state = reduce(state, { type: 'cursorOn', account: 'a', id: 'C' })
+  state = reduce(state, { type: 'cursorOn', account: 'a', id: 'C', shown: state.list?.threads ?? [] })
   expect(state.cursor).toBe(1)
   expect(state.list?.threads[state.cursor]?.id).toBe('C')
 })
 
+test('the cursor lands on the row shown, even when a reply being sent moved that row to the top', () => {
+  const list: ThreadList = { threads: [thread('A', false), thread('B', false), thread('C', false)], unread: 0 }
+  const sending = {
+    id: 'o1', account: 'a', replyingTo: thread('C', false), to: 'c@example.com', subject: 'C', body: 'Works for me.', files: [], at: 1, phase: 'held',
+  } as const
+  const shown = withOutgoing(list.threads, { view: 'inbox', account: 'all', query: null }, [sending])
+  const state = reduce({ ...initialState(), list }, { type: 'cursorOn', account: 'a', id: 'C', shown })
+  expect(shown[state.cursor]?.id).toBe('C')
+})
+
 test('the cursor stays put when the thread is not in the list', () => {
   const list: ThreadList = { threads: [thread('A', false), thread('B', false)], unread: 0 }
-  const state = reduce({ ...initialState(), list, cursor: 1 }, { type: 'cursorOn', account: 'a', id: 'Z' })
+  const state = reduce({ ...initialState(), list, cursor: 1 }, { type: 'cursorOn', account: 'a', id: 'Z', shown: list.threads })
   expect(state.cursor).toBe(1)
 })
 

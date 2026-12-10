@@ -123,7 +123,7 @@ export type Action =
   | { type: 'query'; query: string | null }
   | { type: 'list'; list: ThreadList | null; fresh: boolean }
   | { type: 'cursor'; delta: number; max: number }
-  | { type: 'cursorOn'; account: string; id: string }
+  | { type: 'cursorOn'; account: string; id: string; shown: readonly Thread[] }
   | { type: 'screen'; screen: Screen }
   | { type: 'acted'; account: string; id: string; action: ThreadAction }
   | { type: 'draft'; draft: Draft }
@@ -320,7 +320,7 @@ export const reduce = (state: State, action: Action): State => {
     case 'cursor':
       return { ...state, cursor: Math.max(0, Math.min(action.max, state.cursor + action.delta)) }
     case 'cursorOn': {
-      const index = indexOf(state.list?.threads ?? [], action.account, action.id)
+      const index = indexOf(action.shown, action.account, action.id)
       return index === -1 ? state : { ...state, cursor: index }
     }
     case 'screen':

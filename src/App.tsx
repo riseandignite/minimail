@@ -85,6 +85,16 @@ export const App = () => {
   }
   const threads = withOutgoing((list?.threads ?? []).flatMap((thread) => notLeaving(thread) ?? []), state, outbound)
   const cursor = Math.min(state.cursor, Math.max(0, threads.length - 1))
+  const cursorRow = useRef<string | null>(null)
+  const shownRows = threads.map(rowKey).join('\n')
+  useEffect(() => {
+    const followed = threads.find((thread) => rowKey(thread) === cursorRow.current)
+    if (followed && followed !== threads[cursor]) dispatch({ type: 'cursorOn', account: followed.account, id: followed.id, shown: threads })
+  }, [shownRows])
+  useEffect(() => {
+    const at = threads[cursor]
+    cursorRow.current = at ? rowKey(at) : null
+  })
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const chosen = screen.kind === 'list' ? threads.filter((thread) => selected.has(rowKey(thread))) : []
   const anchor = useRef<string | null>(null)
@@ -522,7 +532,7 @@ export const App = () => {
     if (thread.unread) void act(thread, 'read')
   }
 
-  const point = (thread: Thread) => dispatch({ type: 'cursorOn', account: thread.account, id: thread.id })
+  const point = (thread: Thread) => dispatch({ type: 'cursorOn', account: thread.account, id: thread.id, shown: threads })
 
   const openRow = (thread: Thread) => {
     point(thread)
