@@ -56,6 +56,7 @@ import { conversationWatcher, waitsForTag, type Waiting } from './watch'
 import { agentsEnabled, mcp, setAgentsEnabled } from './mcp'
 import { cancelSignIn, finishSignIn, forget, googleClient, revoke, signInStarted, signInUrl } from './google'
 import { holdsKey, logoPass, logoPassFits, openTicket, originalPass, originalPassFits, redeem } from './lock'
+import { callSummary, takeCallCounts } from './gmailCalls'
 import { fromEach, ReplyChanged, type FileToSend, type Mailbox, type Recipients } from './mailbox'
 import { CLIENT_SECRET, secrets } from './secrets'
 import { cleanPlain, mediaType, quoted, recipients, savedName, withoutMeta } from './text'
@@ -954,6 +955,12 @@ const wake = async (): Promise<void> => {
 }
 void wake()
 setInterval(() => void wake(), WAKE_EVERY_MS).unref()
+
+const CALLS_EVERY_MINUTES = 10
+setInterval(() => {
+  const summary = callSummary(takeCallCounts(), CALLS_EVERY_MINUTES)
+  if (summary) console.log(summary)
+}, CALLS_EVERY_MINUTES * 60_000).unref()
 
 export { mailOnHold, openTicket, sendHeldNow }
 

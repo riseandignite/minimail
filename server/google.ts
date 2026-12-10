@@ -1,3 +1,4 @@
+import { countCall } from './gmailCalls'
 import { createPace } from './gmailPace'
 import { readMailJson } from './mailLimits'
 import { accountRow, db, kv, type AccountRow } from './db'
@@ -204,6 +205,7 @@ export const gmail = async <T>(
 ): Promise<T> => {
   const call = async (token: string): Promise<Response> => {
     if (allowed && !allowed()) throw new DOMException('Mail action cancelled.', 'AbortError')
+    countCall(init.method ?? 'GET', path)
     return fetch(`${base}${path}`, {
       ...init,
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...init.headers },
