@@ -259,7 +259,10 @@ const sent: { raw: string }[] = []
 const uploaded: { path: string; metadata: object; message: string; method?: string }[] = []
 const deletedDrafts: string[] = []
 const fetched: string[] = []
-const network: { offline: boolean; inboxUnread: number; tooBig: string | null } = { offline: false, inboxUnread: 0, tooBig: null }
+const network: { offline: boolean; inboxUnread: number; tooBig: string | null; history: number; historyGone: boolean } = {
+  offline: false, inboxUnread: 0, tooBig: null, history: 1, historyGone: false,
+}
+const asked: string[] = []
 
 const { MailLimit } = await import('../server/mailLimits')
 
@@ -278,6 +281,13 @@ mock.module('../server/google', () => ({
   },
   gmail: async (_account: string, path: string, init: { body?: string } = {}) => {
     if (network.offline) throw new TypeError('Unable to connect. Is the computer able to access the url?')
+    asked.push(path.split('?')[0] ?? path)
+    if (path.startsWith('/profile')) return { historyId: String(network.history) }
+    if (path.startsWith('/history?')) {
+      if (network.historyGone) throw new GmailError(404, 'Gmail said 404: Requested entity was not found.')
+      const from = new URLSearchParams(path.slice('/history?'.length)).get('startHistoryId')
+      return { ...(from === String(network.history) ? {} : { history: [{ id: String(network.history) }] }), historyId: String(network.history) }
+    }
     if (path.startsWith('/threads?') && path.includes('q=')) return { threads: [] }
     if (path.startsWith('/threads?')) {
       const most = Number(new URLSearchParams(path.slice('/threads?'.length)).get('maxResults'))
@@ -370,6 +380,7 @@ test('a half-typed word finds fetched mail that Gmail search misses', async () =
 
 test('offline, lists and plain-word searches show mail saved on this Mac and say so', async () => {
   network.inboxUnread = 4
+  network.history += 1
   const online = await gmailbox.list(ME, 'inbox', '')
   network.offline = true
   try {
@@ -959,5 +970,45 @@ test('a conversation too big to preview is fetched once, then served from this M
   } finally {
     network.tooBig = null
     db.run("DELETE FROM threads WHERE account = ? AND id = 'honest'", [ME])
+  }
+})
+
+test('an unchanged mailbox is checked with one history call and listed from this Mac', async () => {
+  const first = await gmailbox.list(ME, 'inbox', '')
+  asked.length = 0
+  const again = await gmailbox.list(ME, 'inbox', '')
+  expect(asked).toEqual(['/history'])
+  expect(again).toEqual(first)
+  expect(again.threads.find((thread) => thread.id === 'honest')?.subject).toBe('Lunch')
+})
+
+test('a change in Gmail is listed on the next check', async () => {
+  await gmailbox.list(ME, 'inbox', '')
+  network.history += 1
+  asked.length = 0
+  await gmailbox.list(ME, 'inbox', '')
+  expect(asked).toContain('/threads')
+  asked.length = 0
+  await gmailbox.list(ME, 'inbox', '')
+  expect(asked).toEqual(['/history'])
+})
+
+test('a change made from Minimail is listed at once, before Gmail history shows it', async () => {
+  await gmailbox.list(ME, 'inbox', '')
+  await gmailbox.act(ME, 'honest', 'read')
+  asked.length = 0
+  await gmailbox.list(ME, 'inbox', '')
+  expect(asked).toContain('/threads')
+})
+
+test('when Gmail no longer has the history asked about, the list starts over', async () => {
+  await gmailbox.list(ME, 'inbox', '')
+  network.historyGone = true
+  try {
+    asked.length = 0
+    await gmailbox.list(ME, 'inbox', '')
+    expect(asked).toEqual(['/history', '/profile', '/threads', '/labels/INBOX'])
+  } finally {
+    network.historyGone = false
   }
 })

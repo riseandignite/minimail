@@ -32,6 +32,12 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   }
   if (url.hostname !== 'gmail.googleapis.com') throw new Error('Unexpected network destination')
   const path = url.pathname.replace('/gmail/v1/users/me', '')
+  const historyId = String(1 + parseInt(['barrier', 'deleted', 'limited', 'new-recipient'].map((name) => (flag(name) ? '1' : '0')).join(''), 2))
+  if (path === '/profile') return Response.json({ historyId })
+  if (path === '/history') {
+    const changed = url.searchParams.get('startHistoryId') !== historyId
+    return Response.json({ ...(changed ? { history: [{ id: historyId }] } : {}), historyId })
+  }
   if (path === '/labels/INBOX') return Response.json({ threadsUnread: 11 })
   if (path === '/threads') {
     const ids = flag('barrier') ? ['t11'] : Array.from({ length: 11 }, (_, i) => 't' + i)

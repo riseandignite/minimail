@@ -639,13 +639,79 @@ const fromHeader = (account: string): string => accountRow(account)?.email ?? ac
 const onlyAddresses = (raw: string): string =>
   parseAddresses(raw).flatMap((address) => (address.email ? [address.email] : [])).join(', ')
 
-const deliver = async (account: string, mail: Outgoing, threadId?: string): Promise<void> => {
-  const thread = threadId ? { threadId } : {}
-  if ((mail.files ?? []).length === 0) {
-    await gmail(account, '/messages/send', { method: 'POST', body: JSON.stringify({ raw: buildRaw(mail), ...thread }) })
-  } else {
-    await gmailUpload(account, '/messages/send', thread, buildMessage(mail))
+const changesMade = new Map<string, number>()
+
+const changing = async <T>(account: string, change: () => Promise<T>): Promise<T> => {
+  try {
+    return await change()
+  } finally {
+    changesMade.set(account, (changesMade.get(account) ?? 0) + 1)
   }
+}
+
+const deliver = (account: string, mail: Outgoing, threadId?: string): Promise<void> =>
+  changing(account, async () => {
+    const thread = threadId ? { threadId } : {}
+    if ((mail.files ?? []).length === 0) {
+      await gmail(account, '/messages/send', { method: 'POST', body: JSON.stringify({ raw: buildRaw(mail), ...thread }) })
+    } else {
+      await gmailUpload(account, '/messages/send', thread, buildMessage(mail))
+    }
+  })
+
+interface Look {
+  readonly from: string
+  readonly generation: number
+}
+
+const looks = new Map<string, Look>()
+const looking = new Map<string, Promise<number>>()
+
+const mailboxHistory = async (account: string): Promise<string> =>
+  (await gmail<{ historyId: string }>(account, '/profile?fields=historyId')).historyId
+
+const lookForChanges = async (account: string): Promise<number> => {
+  const last = looks.get(account)
+  const settle = (from: string, generation: number): number => {
+    looks.set(account, { from, generation })
+    return generation
+  }
+  if (!last) return settle(await mailboxHistory(account), 1)
+  try {
+    const params = new URLSearchParams({ startHistoryId: last.from, maxResults: '1', fields: 'history/id,historyId' })
+    const page = await gmail<{ history?: readonly unknown[]; historyId?: string }>(account, `/history?${params}`)
+    return settle(page.historyId ?? last.from, last.generation + ((page.history?.length ?? 0) > 0 ? 1 : 0))
+  } catch (error) {
+    if (!(error instanceof GmailError) || error.status !== 404) throw error
+    return settle(await mailboxHistory(account), last.generation + 1)
+  }
+}
+
+const changesSince = (account: string): Promise<number> => {
+  const running = looking.get(account)
+  if (running) return running
+  const next = lookForChanges(account).finally(() => looking.delete(account))
+  looking.set(account, next)
+  return next
+}
+
+interface Listed {
+  readonly generation: number
+  readonly changesMade: number
+  readonly ids: readonly string[]
+  readonly unread: number
+  readonly more: boolean
+}
+
+const listed = new Map<string, Listed>()
+
+const listedAgain = async (account: string, memo: Listed): Promise<ThreadList | null> => {
+  const stored = memo.ids.map((id) => cached(account, id)?.thread)
+  if (stored.some((thread) => thread === undefined)) return null
+  const threads = stored.flatMap((thread) => (thread ? [thread] : []))
+  await withDraftIds(account, threads)
+  lastUnread.set(account, memo.unread)
+  return { threads: threads.map((thread) => toThread(account, thread)), unread: memo.unread, ...(memo.more ? { more: true } : {}) }
 }
 
 const searchCache = (account: string, query: string, limit: number): StoredThread[] => {
@@ -747,38 +813,57 @@ const listSnoozed = async (account: string): Promise<ThreadList> => {
 
 type Listing = { threads?: { id: string; historyId: string }[]; nextPageToken?: string }
 
+const listFromGmail = async (account: string, view: View, query: string, limit: number): Promise<ThreadList> => {
+  if (view === 'snoozed' && query === '') return listSnoozed(account)
+  const plain = query !== '' && isPlainQuery(query)
+  const params = new URLSearchParams({ maxResults: String(limit) })
+  if (query !== '') params.set('q', query)
+  else if (view !== 'snoozed') {
+    params.set('labelIds', LABEL[view])
+    if (view === 'spam') params.set('includeSpamTrash', 'true')
+  }
+  const reached = await Promise.all([gmail<Listing>(account, `/threads?${params}`), inboxUnread(account)]).catch((error: unknown) => {
+    if (query !== '' && !plain) throw error
+    return nullIfUnreachable(error)
+  })
+  if (reached === null) return savedList(account, query === '' ? savedView(account, view, limit) : searchCache(account, query, limit))
+  const [listing, unread] = reached
+  const read = await Promise.all((listing.threads ?? []).map((item) => load(account, item.id, item.historyId).catch(() => null)))
+  const found = read.filter((thread) => thread !== null)
+  const lost = read.length - found.length
+  const seen = new Set(found.map((thread) => thread.id))
+  const candidates = plain ? searchCache(account, query, limit).filter((thread) => !seen.has(thread.id)) : []
+  const checked = await Promise.all(candidates.map((thread) => current(account, thread.id).catch(() => null)))
+  const local = checked.flatMap((thread) => (thread && !trashed(thread) ? [thread] : []))
+  const stored = [...found, ...local]
+  await withDraftIds(account, stored)
+  const threads = stored.map((thread) => toThread(account, thread))
+  return {
+    threads,
+    unread,
+    ...(listing.nextPageToken ? { more: true } : {}),
+    ...(lost > 0 ? { problem: `${lost} ${lost === 1 ? 'thread' : 'threads'} could not be read.` } : {}),
+  }
+}
+
+const savedFor = (account: string, view: View, limit: number): ThreadList =>
+  view === 'snoozed' ? stillSnoozed(savedList(account, savedView(account, 'snoozed', Infinity))) : savedList(account, savedView(account, view, limit))
+
 export const gmailbox: Mailbox = {
   async list(account, view, query, limit = PAGE_SIZE): Promise<ThreadList> {
-    if (view === 'snoozed' && query === '') return listSnoozed(account)
-    const plain = query !== '' && isPlainQuery(query)
-    const params = new URLSearchParams({ maxResults: String(limit) })
-    if (query !== '') params.set('q', query)
-    else if (view !== 'snoozed') {
-      params.set('labelIds', LABEL[view])
-      if (view === 'spam') params.set('includeSpamTrash', 'true')
+    if (query !== '') return listFromGmail(account, view, query, limit)
+    const generation = await changesSince(account).catch(nullIfUnreachable)
+    if (generation === null) return savedFor(account, view, limit)
+    const key = JSON.stringify([account, view, limit, view === 'snoozed' ? snoozesOf(account) : null])
+    const made = changesMade.get(account) ?? 0
+    const memo = listed.get(key)
+    const again = memo && memo.generation === generation && memo.changesMade === made ? await listedAgain(account, memo) : null
+    if (again) return again
+    const fresh = await listFromGmail(account, view, query, limit)
+    if (fresh.problem === undefined) {
+      listed.set(key, { generation, changesMade: made, ids: fresh.threads.map((thread) => thread.id), unread: fresh.unread, more: fresh.more === true })
     }
-    const reached = await Promise.all([gmail<Listing>(account, `/threads?${params}`), inboxUnread(account)]).catch((error: unknown) => {
-      if (query !== '' && !plain) throw error
-      return nullIfUnreachable(error)
-    })
-    if (reached === null) return savedList(account, query === '' ? savedView(account, view, limit) : searchCache(account, query, limit))
-    const [listing, unread] = reached
-    const read = await Promise.all((listing.threads ?? []).map((item) => load(account, item.id, item.historyId).catch(() => null)))
-    const found = read.filter((thread) => thread !== null)
-    const lost = read.length - found.length
-    const seen = new Set(found.map((thread) => thread.id))
-    const candidates = plain ? searchCache(account, query, limit).filter((thread) => !seen.has(thread.id)) : []
-    const checked = await Promise.all(candidates.map((thread) => current(account, thread.id).catch(() => null)))
-    const local = checked.flatMap((thread) => (thread && !trashed(thread) ? [thread] : []))
-    const stored = [...found, ...local]
-    await withDraftIds(account, stored)
-    const threads = stored.map((thread) => toThread(account, thread))
-    return {
-      threads,
-      unread,
-      ...(listing.nextPageToken ? { more: true } : {}),
-      ...(lost > 0 ? { problem: `${lost} ${lost === 1 ? 'thread' : 'threads'} could not be read.` } : {}),
-    }
+    return fresh
   },
 
   async thread(account, id) {
@@ -822,7 +907,9 @@ export const gmailbox: Mailbox = {
   },
 
   async act(account, id, action) {
-    await gmail(account, `/threads/${encodeURIComponent(id)}/modify`, { method: 'POST', body: JSON.stringify(CHANGES[action]) })
+    await changing(account, () =>
+      gmail(account, `/threads/${encodeURIComponent(id)}/modify`, { method: 'POST', body: JSON.stringify(CHANGES[action]) }),
+    )
     db.run('DELETE FROM threads WHERE account = ? AND id = ?', [account, id])
   },
 
@@ -833,9 +920,9 @@ export const gmailbox: Mailbox = {
     const labels = latest?.labelIds ?? []
     if (latest?.id !== messageId || !labels.includes('INBOX') || !labels.includes('UNREAD') ||
         labels.some((label) => ['SENT', 'DRAFT', 'SPAM', 'TRASH'].includes(label)) || !allowed()) return
-    await gmail(account, `/messages/${encodeURIComponent(messageId)}/modify`, {
-      method: 'POST', body: JSON.stringify(CHANGES.spam),
-    }, allowed)
+    await changing(account, () =>
+      gmail(account, `/messages/${encodeURIComponent(messageId)}/modify`, { method: 'POST', body: JSON.stringify(CHANGES.spam) }, allowed),
+    )
     db.run('DELETE FROM threads WHERE account = ? AND id = ?', [account, id])
   },
 
@@ -906,12 +993,14 @@ export const gmailbox: Mailbox = {
         files: draft.files,
       })
     const write = (existing: string | undefined, message: Uint8Array) =>
-      gmailUpload<{ id: string; message?: { id?: string } }>(
-        account,
-        existing ? `/drafts/${encodeURIComponent(existing)}` : '/drafts',
-        { ...withId(existing), message: draft.threadId ? { threadId: draft.threadId } : {} },
-        message,
-        existing ? 'PUT' : 'POST',
+      changing(account, () =>
+        gmailUpload<{ id: string; message?: { id?: string } }>(
+          account,
+          existing ? `/drafts/${encodeURIComponent(existing)}` : '/drafts',
+          { ...withId(existing), message: draft.threadId ? { threadId: draft.threadId } : {} },
+          message,
+          existing ? 'PUT' : 'POST',
+        ),
       )
     const attempt = async (message: Uint8Array) => {
       try {
@@ -934,7 +1023,7 @@ export const gmailbox: Mailbox = {
 
   async deleteDraft(account, id) {
     try {
-      await gmail(account, `/drafts/${encodeURIComponent(id)}`, { method: 'DELETE' })
+      await changing(account, () => gmail(account, `/drafts/${encodeURIComponent(id)}`, { method: 'DELETE' }))
     } catch (error) {
       if (!(error instanceof GmailError) || error.status !== 404) throw error
     }
