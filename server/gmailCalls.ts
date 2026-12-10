@@ -1,3 +1,5 @@
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+
 const VERBS = new Set(['send', 'batchModify', 'batchDelete', 'import', 'insert', 'watch', 'stop', 'profile'])
 
 const UNITS: Readonly<Record<string, number>> = {
@@ -54,4 +56,12 @@ export const callSummary = (counts: readonly CallCount[], minutes: number): stri
   const units = counts.reduce((sum, count) => sum + count.units, 0)
   const parts = counts.map((count) => `${count.route} ${count.calls}`).join(', ')
   return `Gmail in the last ${minutes} minutes: ${calls} calls, about ${units} quota units (${parts})`
+}
+
+export const KEPT_LOG_LINES = 1000
+
+export const keepCallLog = (file: string, summary: string, at: Date, most = KEPT_LOG_LINES): void => {
+  const earlier = existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter((line) => line !== '') : []
+  const lines = [...earlier, `${at.toISOString()} ${summary}`].slice(-most)
+  writeFileSync(file, `${lines.join('\n')}\n`)
 }

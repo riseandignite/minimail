@@ -69,6 +69,10 @@ http://127.0.0.1:8787 opens it until the server stops.
 either way, settings walks you through connecting gmail. minimail asks google
 for one permission, `gmail.modify`.
 
+every 10 minutes that it talked to gmail, it adds a line to
+`~/.minimail/gmail-calls.log`: how many calls, of which kinds, and about how
+many quota units. it keeps the last 1000 lines.
+
 ## claude and agents
 
 - summaries, reply drafts (`⌘ j`), grammar fixes (`⌘ ;`) and tags run through
