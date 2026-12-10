@@ -54,11 +54,11 @@ interface StoredMessage extends Message {
   readonly fromEmail: string
   readonly replyTo: string
   readonly to: string
-  readonly cc?: string
+  readonly cc: string
   readonly rfcId: string
   readonly references: string
   readonly labels: readonly string[]
-  readonly unsubscribe?: StoredUnsubscribe | null
+  readonly unsubscribe: StoredUnsubscribe | null
 }
 
 type StoredDraft = Omit<DraftContent, 'id'>
@@ -67,7 +67,7 @@ interface StoredThread {
   readonly id: string
   readonly subject: string
   readonly messages: readonly StoredMessage[]
-  readonly draft?: StoredDraft | null
+  readonly draft: StoredDraft | null
 }
 
 const header = (part: GmailPart | undefined, name: string): string =>
@@ -353,7 +353,8 @@ const filePart = (root: GmailPart, partId: string): GmailPart | undefined => {
 const limitedThread = (id: string): StoredThread => ({
   id, subject: 'Conversation exceeds the safe preview limit',
   messages: [{ id, from: '(unknown sender)', fromEmail: '', mine: false, at: 0, body: LIMITED_BODY,
-    partial: true, attachments: [], labels: [], replyTo: '', to: '', rfcId: '', references: '', unsubscribe: null }],
+    partial: true, attachments: [], labels: [], replyTo: '', to: '', cc: '', rfcId: '', references: '', unsubscribe: null }],
+  draft: null,
 })
 
 const listUnsubscribe = (payload: GmailPart): StoredUnsubscribe | null => {
@@ -437,10 +438,10 @@ const replyRecipients = (target: StoredMessage): string[] =>
 const copiedFrom = (stored: StoredThread, target: StoredMessage, own: string): string => {
   const available = deliveredMessages(stored)
   const lastOwn = available.slice(available.indexOf(target) + 1).findLast((message) => message.mine)
-  if (lastOwn) return `${lastOwn.to}, ${lastOwn.cc ?? ''}`
-  if (target.mine) return target.cc ?? ''
+  if (lastOwn) return `${lastOwn.to}, ${lastOwn.cc}`
+  if (target.mine) return target.cc
   if (target.authentication === 'fail') return ''
-  const everyone = `${target.to}, ${target.cc ?? ''}`
+  const everyone = `${target.to}, ${target.cc}`
   const named = parseAddresses(everyone).some(({ email }) => email.toLowerCase() === own.toLowerCase())
   return named ? everyone : ''
 }
@@ -566,32 +567,12 @@ const cached = (account: string, id: string): { historyId: string; thread: Store
 
 const withId = (id: string | undefined): { id?: string } => (id ? { id } : {})
 
-const savedBeforeListHeaders = (thread: StoredThread): boolean =>
-  thread.draft === undefined || thread.messages.some((message) => message.cc === undefined || (!message.mine && message.unsubscribe === undefined))
-
-const rereading = new Set<string>()
-const rereadQueues = new Map<string, Promise<void>>()
-
-const rereadLater = (account: string, id: string, historyId: string): void => {
-  const key = JSON.stringify([account, id, historyId])
-  if (rereading.has(key)) return
-  rereading.add(key)
-  const queue = (rereadQueues.get(account) ?? Promise.resolve())
-    .then(() => fetchThread(account, id, historyId))
-    .then(() => undefined, () => undefined)
-    .finally(() => rereading.delete(key))
-  rereadQueues.set(account, queue)
-}
-
 const loading = new Map<string, Promise<StoredThread>>()
 
 const load = async (account: string, id: string, historyId?: string): Promise<StoredThread> => {
   if (historyId === undefined) return fetchThread(account, id)
   const hit = cached(account, id)
-  if (hit?.historyId === historyId) {
-    if (savedBeforeListHeaders(hit.thread)) rereadLater(account, id, historyId)
-    return hit.thread
-  }
+  if (hit?.historyId === historyId) return hit.thread
   const key = JSON.stringify([account, id, historyId])
   const running = loading.get(key)
   if (running) return running
@@ -982,7 +963,7 @@ export const gmailbox: Mailbox = {
           name: message.from,
           email: message.fromEmail,
           to: message.to,
-          cc: message.cc ?? '',
+          cc: message.cc,
           at: message.at,
         })),
       )

@@ -259,7 +259,9 @@ const sent: { raw: string }[] = []
 const uploaded: { path: string; metadata: object; message: string; method?: string }[] = []
 const deletedDrafts: string[] = []
 const fetched: string[] = []
-const network = { offline: false, inboxUnread: 0 }
+const network: { offline: boolean; inboxUnread: number; tooBig: string | null } = { offline: false, inboxUnread: 0, tooBig: null }
+
+const { MailLimit } = await import('../server/mailLimits')
 
 class GmailError extends Error {
   constructor(readonly status: number, message: string) { super(message) }
@@ -309,6 +311,7 @@ mock.module('../server/google', () => ({
     const found = THREADS.find((candidate) => candidate.id === id)
     if (!found) throw new GmailError(404, 'Gmail said 404')
     fetched.push(id)
+    if (network.tooBig === id) throw new MailLimit()
     await Bun.sleep(5)
     return found
   },
@@ -944,18 +947,17 @@ test('when one-click is refused, the message\'s own unsubscribe page is opened i
   }
 })
 
-test('mail cached before unsubscribe existed shows at once and is read again in the background', async () => {
-  const row = db.query<{ json: string }, [string]>("SELECT json FROM threads WHERE account = ? AND id = 'newsletter'").get(ME)
-  const old = JSON.parse(row?.json ?? '{}') as { messages: Record<string, unknown>[] }
-  for (const message of old.messages) delete message.unsubscribe
-  db.run("UPDATE threads SET json = ? WHERE account = ? AND id = 'newsletter'", [JSON.stringify(old), ME])
-  const unsubscribeOf = async () => (await gmailbox.list(ME, 'inbox', '')).threads.find((thread) => thread.id === 'newsletter')?.unsubscribe
+test('a conversation too big to preview is fetched once, then served from this Mac', async () => {
+  db.run("DELETE FROM threads WHERE account = ? AND id = 'honest'", [ME])
+  network.tooBig = 'honest'
   fetched.length = 0
-  expect(await unsubscribeOf()).toBeUndefined()
-  for (let waited = 0; !fetched.includes('newsletter') && waited < 100; waited++) await Bun.sleep(5)
-  await Bun.sleep(20)
-  expect(fetched.filter((id) => id === 'newsletter')).toHaveLength(1)
-  fetched.length = 0
-  expect(await unsubscribeOf()).toEqual({ via: 'post', to: 'news.example' })
-  expect(fetched).not.toContain('newsletter')
+  try {
+    await gmailbox.list(ME, 'inbox', '')
+    await gmailbox.list(ME, 'inbox', '')
+    await Bun.sleep(30)
+    expect(fetched.filter((id) => id === 'honest')).toHaveLength(1)
+  } finally {
+    network.tooBig = null
+    db.run("DELETE FROM threads WHERE account = ? AND id = 'honest'", [ME])
+  }
 })
