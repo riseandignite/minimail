@@ -54,6 +54,8 @@ export const snippet = (body: string): string => plainText(body).replace(/\s+/g,
 
 const NAMED_MOST = 40
 
+export const conversations = (count: number): string => (count === 1 ? '1 conversation' : `${count} conversations`)
+
 export const named = (subject: string): string => {
   const plain = subject.replace(/\s+/g, ' ').trim()
   if (plain === '') return 'it'

@@ -12,7 +12,7 @@ interface Props {
 const EDGE = 8
 const GAP = 6
 
-const ANCHORS = ['[data-tool="snooze"]', '.row[aria-current="true"] .line']
+const ANCHORS = ['[data-key="B"]', '.row[aria-current="true"] .line']
 
 const onScreen = (box: DOMRect): boolean => box.bottom > 0 && box.top < window.innerHeight
 

@@ -840,7 +840,7 @@ test('the list shows the name alone; an open thread shows the address and the wa
   expect(row).toContain('src="/api/logo/shop.example"')
   const read = (messages: typeof thread.messages): string => renderToStaticMarkup(createElement(Reader, {
     thread: { ...thread, messages }, accountLabel: 'Me', signature: '', pictures: false,
-    header: { current: 'inbox', unread: 0, onView: noop }, onAct: noop, onReply: async () => {}, outgoing: [], onUndo: noop, onEdit: noop, onRetry: noop, onUnsubscribed: noop, onForward: noop, onSnooze: noop, onDraft: noop,
+    header: { current: 'inbox', unread: 0, onView: noop }, tools: [], onReply: async () => {}, outgoing: [], onUndo: noop, onEdit: noop, onRetry: noop, onUnsubscribed: noop, onForward: noop, onDraft: noop,
   }))
   expect(read([sender, first('honest')]).match(/class="msg folded"[^>]*>(.*?)<\/button>/s)?.[1]).toContain('(not verified)')
   const shown = read([first('honest'), sender])
@@ -900,7 +900,7 @@ test('unsubscribe is offered only by senders Gmail confirmed, and shows where it
   const noop = () => {}
   const page = renderToStaticMarkup(createElement(Reader, {
     thread: find('newsletter'), accountLabel: 'Me', signature: '', pictures: false,
-    header: { current: 'inbox', unread: 0, onView: noop }, onAct: noop, onReply: async () => {}, outgoing: [], onUndo: noop, onEdit: noop, onRetry: noop, onUnsubscribed: noop, onForward: noop, onSnooze: noop, onDraft: noop,
+    header: { current: 'inbox', unread: 0, onView: noop }, tools: [], onReply: async () => {}, outgoing: [], onUndo: noop, onEdit: noop, onRetry: noop, onUnsubscribed: noop, onForward: noop, onDraft: noop,
   }))
   expect(page).toContain('title="Tells news.example to stop sending you this, then archives it.">Unsubscribe</button>')
   expect(page).not.toContain('secret-token')

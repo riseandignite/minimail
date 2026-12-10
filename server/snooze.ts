@@ -1,4 +1,4 @@
-import type { Thread } from '../shared/types'
+import type { Thread, ThreadAction } from '../shared/types'
 import { db } from './db'
 import type { Mailbox } from './mailbox'
 
@@ -21,6 +21,11 @@ export const snooze = (account: string, thread: Thread, until: number): void => 
 
 export const unsnooze = (account: string, thread: string): void => {
   db.run('DELETE FROM snoozes WHERE account = ? AND thread = ?', [account, thread])
+}
+
+export const moveThread = async (mailbox: Mailbox, account: string, thread: string, action: ThreadAction): Promise<void> => {
+  await mailbox.act(account, thread, action)
+  if (action === 'inbox' || action === 'spam') unsnooze(account, thread)
 }
 
 export const forgetSnoozes = (account: string): void => {

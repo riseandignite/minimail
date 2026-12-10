@@ -1,12 +1,14 @@
 export interface Command {
   readonly key: string | null
   readonly label: string
+  readonly tool?: string
   readonly run: () => void
   readonly unlisted?: boolean
 }
 
 const SPOKEN: Readonly<Record<string, string>> = {
   Enter: '↵',
+  Escape: 'Esc',
   J: '⇧ J',
   K: '⇧ K',
 }

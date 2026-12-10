@@ -2,7 +2,6 @@ import type { View } from '../../shared/types'
 
 export interface Tool {
   readonly label: string
-  readonly name?: string
   readonly title?: string
   readonly keys?: string
   readonly onSelect: () => void
@@ -61,7 +60,7 @@ export const Header = ({ current, unread, onView, tools, toolsOnTop = false }: P
             key={tool.label}
             type="button"
             className={tool.strong ? 'strong' : undefined}
-            data-tool={tool.name}
+            data-key={tool.keys}
             title={tool.title ?? (tool.keys ? `${tool.label} (${tool.keys})` : undefined)}
             onClick={tool.onSelect}
           >

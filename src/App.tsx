@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { MOST_LISTED, PAGE_SIZE, type AppState, type OutgoingFile, type Thread, type ThreadAction, type ThreadList as Listing, type Unsubscribed, type View } from '../shared/types'
 import { api, ChangedReply, errorText, Locked, Undone, type Hold, type Recipients } from './api'
-import type { Command } from './commands'
+import { keyLabel, type Command } from './commands'
 import { CommandMenu } from './components/CommandMenu'
 import { Compose } from './components/Compose'
 import { Header, type HeaderProps, type Tool } from './components/Header'
@@ -15,8 +15,8 @@ import { rowKey, ThreadList, type Picking } from './components/ThreadList'
 import { defaultPeople, isBlank, signedBody, useDraftSaver, type HandedDraft, type Outgoing, type ReplyDraft, type SavedIn } from './drafts'
 import { forgetContacts } from './contacts'
 import { GRAMMAR_EVENT } from './grammar'
-import { formatAhead, named } from './format'
-import { shortcutOf } from './keys'
+import { conversations, formatAhead, named } from './format'
+import { isTyping, shortcutOf } from './keys'
 import { canUndo, emptyDraft, escapeStep, forwardDraft, isNewOutgoing, outgoingRows, withOutgoing, type Draft, indexOf, initialState, listKey, noMatchesText, reduce, savedDraft, searchLabel, withPending, type Fetching, type PendingAction, type Screen, type Toast } from './store'
 
 const VIEWS: readonly View[] = ['inbox', 'snoozed', 'drafts', 'sent', 'spam']
@@ -43,8 +43,6 @@ const LIST: Screen = { kind: 'list' }
 const depthOf = (entry: unknown): number =>
   typeof entry === 'object' && entry !== null && 'depth' in entry && typeof entry.depth === 'number' ? entry.depth : 0
 
-const conversations = (count: number): string => (count === 1 ? '1 conversation' : `${count} conversations`)
-
 const UNDONE_BY: Readonly<Record<ThreadAction, (subject: string) => string>> = {
   inbox: (subject) => `Moved ${named(subject)} back to the inbox`,
   spam: (subject) => `Moved ${named(subject)} back to Spam`,
@@ -52,9 +50,6 @@ const UNDONE_BY: Readonly<Record<ThreadAction, (subject: string) => string>> = {
   read: (subject) => `Marked ${named(subject)} read again`,
   unread: (subject) => `Marked ${named(subject)} unread again`,
 }
-
-const isTyping = (target: EventTarget | null): boolean =>
-  target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
 
 const ACTS_ON_ENTER = 'button, a[href], select, summary, [role="dialog"]'
 
@@ -552,6 +547,15 @@ export const App = () => {
 
   const [snoozing, setSnoozing] = useState<readonly Thread[] | null>(null)
 
+  const settle = (requests: readonly Promise<unknown>[], failed: (missed: number, error: unknown) => string) => {
+    void Promise.allSettled(requests)
+      .then((results) => {
+        const failures = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+        if (failures[0]) dispatch({ type: 'toast', toast: { text: failed(failures.length, failures[0].reason) } })
+      })
+      .finally(() => void refresh())
+  }
+
   const snoozeOne = (thread: Thread, until: number) => {
     dispatch({ type: 'acted', account: thread.account, id: thread.id, action: 'archive' })
     const request = sendAction(thread.account, thread.id, 'archive', () => api.snooze(thread.account, thread.id, until))
@@ -584,69 +588,37 @@ export const App = () => {
         undone: `Brought ${what} back`,
       },
     })
-    void Promise.allSettled(done.map((each) => each.request))
-      .then((results) => {
-        const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
-        if (!failure) return
-        const missed = results.filter((result) => result.status === 'rejected').length
-        const which = only ? '' : ` (${missed} of ${many.length})`
-        dispatch({ type: 'toast', toast: { text: `Not snoozed${which}: ${errorText(failure.reason)}` } })
-      })
-      .finally(() => void refresh())
+    settle(
+      done.map((each) => each.request),
+      (missed, error) => `Not snoozed${only ? '' : ` (${missed} of ${many.length})`}: ${errorText(error)}`,
+    )
     if (next) openRow(next)
+  }
+
+  const actOnAll = (refs: readonly ThreadRef[], action: ThreadAction) => {
+    if (refs.length === 0) return
+    for (const ref of refs) dispatch({ type: 'acted', account: ref.account, id: ref.id, action })
+    const requests = refs.map((ref) => sendAction(ref.account, ref.id, action))
+    const what = conversations(refs.length)
+    if (action === 'archive' || action === 'spam') {
+      const moveBack = async () => {
+        await Promise.allSettled(requests)
+        await Promise.all(refs.map((ref) => sendAction(ref.account, ref.id, 'inbox')))
+      }
+      dispatch({
+        type: 'toast',
+        toast: { text: action === 'archive' ? `Archived ${what}` : `Moved ${what} to Spam`, revert: moveBack, undone: `Moved ${what} back to the inbox` },
+      })
+    }
+    settle(requests, (missed, error) => `${missed} of ${refs.length} did not work: ${errorText(error)}`)
   }
 
   const performMany = (many: readonly Thread[], action: ThreadAction) => {
     const fits = (thread: Thread): boolean =>
       !isNewOutgoing(thread, outbound) && (action === 'archive' ? thread.inInbox : action === 'spam' ? !thread.inSpam : true)
     const acting = many.filter(fits)
-    if (acting.length === 0) return
-    if (DONE.has(action)) setSelected(new Set())
-    for (const thread of acting) dispatch({ type: 'acted', account: thread.account, id: thread.id, action })
-    const requests = acting.map((thread) => sendAction(thread.account, thread.id, action))
-    const what = conversations(acting.length)
-    if (action === 'archive' || action === 'spam') {
-      const moveBack = async () => {
-        await Promise.allSettled(requests)
-        await Promise.all(acting.map((thread) => sendAction(thread.account, thread.id, 'inbox')))
-      }
-      dispatch({
-        type: 'toast',
-        toast: {
-          text: action === 'archive' ? `Archived ${what}` : `Moved ${what} to Spam`,
-          revert: moveBack,
-          undone: `Moved ${what} back to the inbox`,
-        },
-      })
-    }
-    void Promise.allSettled(requests)
-      .then((results) => {
-        const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
-        if (!failure) return
-        const missed = results.filter((result) => result.status === 'rejected').length
-        dispatch({ type: 'toast', toast: { text: `${missed} of ${acting.length} did not work: ${errorText(failure.reason)}` } })
-      })
-      .finally(() => void refresh())
-  }
-
-  const archiveThreads = (refs: readonly ThreadRef[]) => {
-    if (refs.length === 0) return
-    for (const ref of refs) dispatch({ type: 'acted', account: ref.account, id: ref.id, action: 'archive' })
-    const requests = refs.map((ref) => sendAction(ref.account, ref.id, 'archive'))
-    const what = conversations(refs.length)
-    const moveBack = async () => {
-      await Promise.allSettled(requests)
-      await Promise.all(refs.map((ref) => sendAction(ref.account, ref.id, 'inbox')))
-    }
-    dispatch({ type: 'toast', toast: { text: `Archived ${what}`, revert: moveBack, undone: `Moved ${what} back to the inbox` } })
-    void Promise.allSettled(requests)
-      .then((results) => {
-        const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
-        if (!failure) return
-        const missed = results.filter((result) => result.status === 'rejected').length
-        dispatch({ type: 'toast', toast: { text: `${missed} of ${refs.length} were not archived: ${errorText(failure.reason)}` } })
-      })
-      .finally(() => void refresh())
+    if (acting.length > 0 && DONE.has(action)) setSelected(new Set())
+    actOnAll(acting, action)
   }
 
   const unsubscribed = (thread: Thread, done: Unsubscribed) => {
@@ -895,24 +867,40 @@ export const App = () => {
 
   const anyUnread = many?.some((thread) => thread.unread) === true
 
-  const forMany = (all: readonly Thread[]): Command[] => [
-    ...(all.some((thread) => thread.inInbox) ? [{ key: 'e', label: `Archive ${conversations(all.length)}`, run: () => performMany(all, 'archive') }] : []),
-    ...(all.every(snoozable) ? [{ key: 'b', label: `Snooze ${conversations(all.length)}`, run: () => setSnoozing(all) }] : []),
-    ...(all.some((thread) => !thread.inSpam) ? [{ key: '!', label: `Mark ${conversations(all.length)} as spam`, run: () => performMany(all, 'spam') }] : []),
-    { key: 'u', label: anyUnread ? `Mark ${conversations(all.length)} read` : `Mark ${conversations(all.length)} unread`, run: () => performMany(all, anyUnread ? 'read' : 'unread') },
-    { key: null, label: 'Clear selection', run: () => setSelected(new Set()) },
-  ]
+  const forMany = (all: readonly Thread[]): Command[] => {
+    const what = conversations(all.length)
+    return [
+      ...(all.some((thread) => thread.inInbox) ? [{ key: 'e', label: `Archive ${what}`, tool: 'Archive', run: () => performMany(all, 'archive') }] : []),
+      ...(all.every(snoozable) ? [{ key: 'b', label: `Snooze ${what}`, tool: 'Snooze', run: () => setSnoozing(all) }] : []),
+      ...(all.some((thread) => !thread.inSpam) ? [{ key: '!', label: `Mark ${what} as spam`, tool: 'Spam', run: () => performMany(all, 'spam') }] : []),
+      anyUnread
+        ? { key: 'u', label: `Mark ${what} read`, tool: 'Mark read', run: () => performMany(all, 'read') }
+        : { key: 'u', label: `Mark ${what} unread`, tool: 'Mark unread', run: () => performMany(all, 'unread') },
+      { key: 'Escape', label: 'Clear selection', tool: 'Clear', run: () => setSelected(new Set()) },
+    ]
+  }
 
-  const forOne = (thread: Thread): Command[] => [
-    ...(thread.inInbox ? [{ key: 'e', label: 'Archive', run: () => perform(thread, 'archive') }] : [{ key: null, label: 'Move to inbox', run: () => perform(thread, 'inbox') }]),
-    ...(snoozable(thread)
-      ? [{ key: 'b', label: thread.messages.at(-1)?.mine ? 'Bring back if no reply' : 'Snooze', run: () => !stillSending(thread) && setSnoozing([thread]) }]
-      : []),
-    ...(thread.inSpam ? [] : [{ key: '!', label: 'Mark as spam', run: () => perform(thread, 'spam') }]),
-    { key: 'u', label: onList && thread.unread ? 'Mark read' : 'Mark unread', run: () => toggleRead(thread) },
-    ...(thread.inSpam ? [] : [{ key: 'r', label: 'Reply', run: () => replyTo(thread) }]),
-    { key: 'f', label: 'Forward', run: () => void forward(thread) },
-  ]
+  const forOne = (thread: Thread): Command[] => {
+    const back = thread.inSpam ? 'Not spam' : 'Move to inbox'
+    const snoozed = thread.snoozedUntil === undefined ? 'Snooze' : `Snoozed until ${formatAhead(thread.snoozedUntil)}`
+    return [
+      thread.inInbox
+        ? { key: 'e', label: 'Archive', tool: 'Archive', run: () => perform(thread, 'archive') }
+        : { key: null, label: back, tool: back, run: () => perform(thread, 'inbox') },
+      ...(snoozable(thread)
+        ? [{ key: 'b', label: thread.messages.at(-1)?.mine ? 'Bring back if no reply' : 'Snooze', tool: snoozed, run: () => !stillSending(thread) && setSnoozing([thread]) }]
+        : []),
+      ...(thread.inSpam ? [] : [{ key: '!', label: 'Mark as spam', tool: 'Spam', run: () => perform(thread, 'spam') }]),
+      onList && thread.unread
+        ? { key: 'u', label: 'Mark read', run: () => toggleRead(thread) }
+        : { key: 'u', label: 'Mark unread', tool: 'Unread', run: () => toggleRead(thread) },
+      ...(thread.inSpam ? [] : [{ key: 'r', label: 'Reply', run: () => replyTo(thread) }]),
+      { key: 'f', label: 'Forward', run: () => void forward(thread) },
+    ]
+  }
+
+  const toolsOf = (from: readonly Command[]): Tool[] =>
+    from.flatMap((command) => (command.tool ? [{ label: command.tool, ...(command.key ? { keys: keyLabel(command.key) } : {}), onSelect: command.run }] : []))
 
   const commands: readonly Command[] = [
     ...(browsing
@@ -1004,14 +992,6 @@ export const App = () => {
     return () => window.removeEventListener('minimail-command', onCommand)
   })
 
-  const selectionTools = (all: readonly Thread[]): Tool[] => [
-    ...(all.some((thread) => thread.inInbox) ? [{ label: 'Archive', keys: 'E', onSelect: () => performMany(all, 'archive') }] : []),
-    ...(all.every(snoozable) ? [{ name: 'snooze', label: 'Snooze', keys: 'B', onSelect: () => setSnoozing(all) }] : []),
-    ...(all.some((thread) => !thread.inSpam) ? [{ label: 'Spam', keys: '!', onSelect: () => performMany(all, 'spam') }] : []),
-    { label: anyUnread ? 'Mark read' : 'Mark unread', keys: 'U', onSelect: () => performMany(all, anyUnread ? 'read' : 'unread') },
-    { label: 'Clear', keys: 'Esc', onSelect: () => setSelected(new Set()) },
-  ]
-
   const header: HeaderProps = {
     current: (screen.kind === 'list' || screen.kind === 'thread') && !searching ? view : null,
     unread: state.unread?.count ?? 0,
@@ -1037,7 +1017,7 @@ export const App = () => {
         <>
           <Header
             {...header}
-            tools={many ? selectionTools(many) : [
+            tools={many ? toolsOf(forMany(many)) : [
               searching
                 ? { label: 'Close search', keys: 'Esc', onSelect: () => dispatch({ type: 'query', query: null }) }
                 : { label: 'Search', keys: '/', onSelect: findMail },
@@ -1135,7 +1115,7 @@ export const App = () => {
           signature={signatureOf(openThread.account)}
           pictures={app.settings.pictures}
           header={header}
-          onAct={(action) => perform(openThread, action)}
+          tools={toolsOf(forOne(openThread))}
           onReply={(body, files, people, saved) => sendReply(openThread, body, files, people, saved)}
           outgoing={outbound.filter(
             (mail) => mail.phase !== 'sent' && mail.account === openThread.account && mail.replyingTo?.id === openThread.id,
@@ -1151,7 +1131,6 @@ export const App = () => {
           }}
           onUnsubscribed={(done) => unsubscribed(openThread, done)}
           onForward={() => void forward(openThread)}
-          onSnooze={() => setSnoozing([openThread])}
         />
       )}
 
@@ -1177,7 +1156,7 @@ export const App = () => {
           account={state.account}
           accountLabels={mixed ? new Map(accounts.map((account) => [account.id, account.label])) : null}
           onClose={back}
-          onArchive={archiveThreads}
+          onArchive={(refs) => actOnAll(refs, 'archive')}
           onToast={(text) => dispatch({ type: 'toast', toast: { text } })}
         />
       )}

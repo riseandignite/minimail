@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Subscription, Subscriptions as Found } from '../../shared/types'
 import { api, errorText } from '../api'
-import { formatShort } from '../format'
+import { conversations, formatShort } from '../format'
+import { isTyping } from '../keys'
 import {
   leftInInbox,
   outcomeOf,
@@ -30,11 +31,6 @@ interface Props {
 type Loading = { readonly status: 'loading' } | { readonly status: 'failed'; readonly text: string } | { readonly status: 'loaded'; readonly found: Found }
 
 const emails = (count: number): string => (count === 1 ? '1 email' : `${count} emails`)
-const conversations = (count: number): string => (count === 1 ? '1 conversation' : `${count} conversations`)
-
-const isTyping = (target: EventTarget | null): boolean =>
-  target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
-
 export const Subscriptions = ({ header, account, accountLabels, onClose, onArchive, onToast }: Props) => {
   const [loading, setLoading] = useState<Loading>({ status: 'loading' })
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())

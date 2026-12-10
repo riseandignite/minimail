@@ -51,9 +51,9 @@ const render = (outgoing: readonly Outgoing[]): string =>
   renderToStaticMarkup(
     createElement(Reader, {
       thread: dinner, accountLabel: 'Me', signature: 'John', pictures: false,
-      header: { current: 'inbox', unread: 0, onView: noop }, onAct: noop, onReply: noop,
+      header: { current: 'inbox', unread: 0, onView: noop }, tools: [], onReply: noop,
       outgoing, onUndo: noop, onEdit: noop, onRetry: noop,
-      onUnsubscribed: noop, onForward: noop, onSnooze: noop, onDraft: noop,
+      onUnsubscribed: noop, onForward: noop, onDraft: noop,
     }),
   )
 

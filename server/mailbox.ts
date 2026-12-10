@@ -1,6 +1,6 @@
 import { displayedReplyTarget, type ReplyTarget } from '../shared/types'
 import type { Written } from './contacts'
-import type { SavedDraft, Thread, ThreadAction, ThreadList, Unsubscribe, View } from '../shared/types'
+import type { Account, SavedDraft, Thread, ThreadAction, ThreadList, Unsubscribe, View } from '../shared/types'
 
 export interface NewMail {
   readonly to: string
@@ -38,6 +38,25 @@ export interface AttachmentFile {
   readonly name: string
   readonly type?: string
   readonly data: Uint8Array
+}
+
+export interface FromEach<T> {
+  readonly done: readonly { readonly account: Account; readonly value: T }[]
+  readonly failed: readonly { readonly account: Account; readonly reason: string }[]
+}
+
+export const fromEach = async <T>(accounts: readonly Account[], work: (account: string) => Promise<T>): Promise<FromEach<T>> => {
+  const results = await Promise.allSettled(accounts.map((account) => work(account.id)))
+  return {
+    done: accounts.flatMap((account, index) => {
+      const result = results[index]
+      return result?.status === 'fulfilled' ? [{ account, value: result.value }] : []
+    }),
+    failed: accounts.flatMap((account, index) => {
+      const result = results[index]
+      return result?.status === 'rejected' ? [{ account, reason: result.reason instanceof Error ? result.reason.message : String(result.reason) }] : []
+    }),
+  }
 }
 
 export class ReplyChanged extends Error {

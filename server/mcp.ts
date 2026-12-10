@@ -1,8 +1,8 @@
 import { segments } from '../shared/links'
 import { displayedReplyTarget, TAGS, type Account, type Thread, type ThreadAction, type View } from '../shared/types'
 import { kv, signed } from './db'
-import { ReplyChanged, type Mailbox } from './mailbox'
-import { unsnooze } from './snooze'
+import { fromEach, ReplyChanged, type Mailbox } from './mailbox'
+import { moveThread } from './snooze'
 import { quoted, recipients } from './text'
 
 export const agentsEnabled = (): boolean => kv.flag('agents', false)
@@ -147,16 +147,13 @@ const TOOLS: readonly Tool[] = [
       const query = str(args, 'query', false).trim()
       const view = VIEWS.find((each) => each === args.view) ?? 'inbox'
       const wanted = args.account === undefined ? context.accounts() : [account(context, args)]
-      const results = await Promise.allSettled(wanted.map((each) => context.mailbox.list(each.id, view, query)))
-      const problems = results.flatMap((result, index) =>
-        result.status === 'rejected'
-          ? [`${wanted[index]?.email}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`]
-          : result.value.problem
-            ? [`${wanted[index]?.email}: ${result.value.problem}`]
-            : [],
-      )
-      const threads = results
-        .flatMap((result) => (result.status === 'fulfilled' ? result.value.threads : []))
+      const { done, failed } = await fromEach(wanted, (each) => context.mailbox.list(each, view, query))
+      const problems = [
+        ...failed.map(({ account, reason }) => `${account.email}: ${reason}`),
+        ...done.flatMap(({ account, value }) => (value.problem ? [`${account.email}: ${value.problem}`] : [])),
+      ]
+      const threads = done
+        .flatMap(({ value }) => value.threads)
         .toSorted((a, b) => (b.messages.at(-1)?.at ?? 0) - (a.messages.at(-1)?.at ?? 0))
       return JSON.stringify({ threads: threads.map(summary), ...(problems.length > 0 ? { problems } : {}) }, null, 2)
     },
@@ -314,9 +311,7 @@ const TOOLS: readonly Tool[] = [
     run: async (context, args) => {
       const action = ACTIONS.find((each) => each === args.action)
       if (!action) throw new ToolError(`"action" must be one of ${ACTIONS.join(', ')}.`)
-      const id = account(context, args).id
-      await context.mailbox.act(id, threadId(args), action)
-      if (action === 'inbox' || action === 'spam') unsnooze(id, threadId(args))
+      await moveThread(context.mailbox, account(context, args).id, threadId(args), action)
       return `Done: ${action}.`
     },
   },

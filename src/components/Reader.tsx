@@ -1,10 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { addressProblem } from '../../shared/addresses'
 import { disguisedHost, forwardText, segments, type Segment } from '../../shared/links'
-import type { Attachment, Message, OutgoingFile, Thread, ThreadAction, Unsubscribe, Unsubscribed } from '../../shared/types'
+import type { Attachment, Message, OutgoingFile, Thread, Unsubscribe, Unsubscribed } from '../../shared/types'
 import { api, errorText, type Recipients } from '../api'
 import { defaultPeople, useDraftSaver, type DraftFields, type HandedDraft, type Outgoing, type ReplyDraft, type SavedIn } from '../drafts'
-import { formatAhead, formatFull, formatSize, snippet } from '../format'
+import { formatFull, formatSize, snippet } from '../format'
 import { Avatar, NOT_VERIFIED, unverified } from './Sender'
 import { AddressInput } from './AddressInput'
 import { Files } from './Files'
@@ -19,7 +19,7 @@ interface Props {
   readonly signature: string
   readonly pictures: boolean
   readonly header: HeaderProps
-  readonly onAct: (action: ThreadAction) => void
+  readonly tools: readonly Tool[]
   readonly onReply: (body: string, files: readonly OutgoingFile[], people: Recipients, saved: HandedDraft) => void
   readonly outgoing: readonly Outgoing[]
   readonly onUndo: () => void
@@ -29,7 +29,6 @@ interface Props {
   readonly onDraft: (draft: ReplyDraft | null) => void
   readonly onUnsubscribed: (done: Unsubscribed) => void
   readonly onForward: () => void
-  readonly onSnooze: () => void
 }
 
 type Summary = { status: 'idle' } | { status: 'loading' } | { status: 'done'; text: string }
@@ -58,18 +57,6 @@ const SummaryLines = ({ text }: { readonly text: string }) => (
       })}
   </div>
 )
-
-const toolsFor = (thread: Thread, onAct: Props['onAct'], onSnooze: () => void): Tool[] => {
-  if (thread.inSpam) return [{ label: 'Not spam', onSelect: () => onAct('inbox') }]
-  const snooze = { name: 'snooze', label: thread.snoozedUntil === undefined ? 'Snooze' : `Snoozed until ${formatAhead(thread.snoozedUntil)}`, keys: 'B', onSelect: onSnooze }
-  if (!thread.inInbox) return [{ label: 'Move to inbox', onSelect: () => onAct('inbox') }, snooze]
-  return [
-    { label: 'Archive', keys: 'E', onSelect: () => onAct('archive') },
-    snooze,
-    { label: 'Spam', keys: '!', onSelect: () => onAct('spam') },
-    { label: 'Unread', keys: 'U', onSelect: () => onAct('unread') },
-  ]
-}
 
 const WAYS: Readonly<Record<Unsubscribe['via'], (to: string) => string>> = {
   post: (to) => `Tells ${to} to stop sending you this, then archives it.`,
@@ -311,7 +298,7 @@ const senderLine = (message: Message, accountLabel: string): string =>
     .filter((part) => part !== '')
     .join(' ')
 
-export const Reader = ({ thread, accountLabel, signature, pictures, header, onAct, onReply, outgoing, onUndo, onEdit, onRetry, stored, onDraft, onUnsubscribed, onForward, onSnooze }: Props) => {
+export const Reader = ({ thread, accountLabel, signature, pictures, header, tools, onReply, outgoing, onUndo, onEdit, onRetry, stored, onDraft, onUnsubscribed, onForward }: Props) => {
   const last = thread.messages[thread.messages.length - 1]
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(last ? [last.id] : []))
   const [start] = useState(() => startFrom(thread, stored))
@@ -463,7 +450,7 @@ export const Reader = ({ thread, accountLabel, signature, pictures, header, onAc
 
   return (
     <>
-      <Header {...header} tools={toolsFor(thread, onAct, onSnooze)} />
+      <Header {...header} tools={tools} />
       <article className="thread">
         <h1>{thread.subject}</h1>
         {(summary.status !== 'done' || (how && !unsubscribeOnSender)) && (

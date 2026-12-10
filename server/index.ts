@@ -51,12 +51,12 @@ import { lastAt, listedUpTo } from './merge'
 import { logo } from './logos'
 import { ORIGINAL_HEIGHT_SCRIPT } from './original'
 import { endHold, holdMail, mailOnHold, sendHeldNow, Undone, type HoldEnding } from './outbox'
-import { forgetSnoozes, LONGEST_SNOOZE_MS, snooze, snoozedUntil, unsnooze, wakeSnoozes } from './snooze'
+import { forgetSnoozes, LONGEST_SNOOZE_MS, moveThread, snooze, snoozedUntil, unsnooze, wakeSnoozes } from './snooze'
 import { conversationWatcher, waitsForTag, type Waiting } from './watch'
 import { agentsEnabled, mcp, setAgentsEnabled } from './mcp'
 import { cancelSignIn, finishSignIn, forget, googleClient, revoke, signInStarted, signInUrl } from './google'
 import { holdsKey, logoPass, logoPassFits, openTicket, originalPass, originalPassFits, redeem } from './lock'
-import { ReplyChanged, type FileToSend, type Mailbox, type Recipients } from './mailbox'
+import { fromEach, ReplyChanged, type FileToSend, type Mailbox, type Recipients } from './mailbox'
 import { CLIENT_SECRET, secrets } from './secrets'
 import { cleanPlain, mediaType, quoted, recipients, savedName, withoutMeta } from './text'
 
@@ -125,12 +125,10 @@ export const watchConversations = (report: (waiting: Waiting) => void): void => 
     running = true
     let next = WATCH_MS
     try {
-      const wanted = accounts()
-      const results = await Promise.allSettled(wanted.map((account) => mailbox.list(account.id, 'inbox', '')))
-      const listed = wanted.filter((_account, index) => results[index]?.status === 'fulfilled')
-      const threads = results.flatMap((result) => (result.status === 'fulfilled' ? result.value.threads : []))
+      const { done } = await fromEach(accounts(), (account) => mailbox.list(account, 'inbox', ''))
+      const threads = done.flatMap(({ value }) => value.threads)
       tagInBackground(threads)
-      report(check(threads, listed.map((account) => account.id)))
+      report(check(threads, done.map(({ account }) => account.id)))
       if (tagMailEnabled() && Date.now() >= pausedUntil && !aiError && waitsForTag(threads)) next = WATCH_WHILE_TAGGING_MS
     } catch {
     } finally {
@@ -539,15 +537,12 @@ const listen = (hostname: string, port: number) => Bun.serve({
         const query = (url.searchParams.get('q') ?? '').trim()
         const limit = listLimit(url.searchParams.get('limit'))
         const wanted = accounts().filter((account) => filter === 'all' || account.id === filter)
-        const results = await Promise.allSettled(wanted.map((account) => mailbox.list(account.id, view, query, limit)))
-
-        const loaded = results.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []))
-        const failed = results.flatMap((result, index) =>
-          result.status === 'rejected'
-            ? [`${wanted[index]?.label}: ${result.reason instanceof Error ? result.reason.message : result.reason}`]
-            : [],
-        )
-        failed.push(...loaded.flatMap((list) => (list.problem ? [list.problem] : [])))
+        const { done, failed: unreached } = await fromEach(wanted, (account) => mailbox.list(account, view, query, limit))
+        const loaded = done.map(({ value }) => value)
+        const failed = [
+          ...unreached.map(({ account, reason }) => `${account.label}: ${reason}`),
+          ...loaded.flatMap((list) => (list.problem ? [list.problem] : [])),
+        ]
         const bySnooze = view === 'snoozed' && query === ''
         const cutoff = bySnooze ? 0 : listedUpTo(loaded)
         const threads = loaded
@@ -636,9 +631,7 @@ const listen = (hostname: string, port: number) => Bun.serve({
         const action = ACTIONS.find((candidate) => candidate === fields.action)
         if (!action) throw new Refusal('Unknown action.', 400)
         const account = knownAccount(text(fields, 'account'))
-        const id = threadId(fields)
-        await mailbox.act(account, id, action)
-        if (action === 'inbox' || action === 'spam') unsnooze(account, id)
+        await moveThread(mailbox, account, threadId(fields), action)
         watchSoon()
         return json({ ok: true })
       }),
@@ -781,18 +774,11 @@ const listen = (hostname: string, port: number) => Bun.serve({
       GET: api(async (_request, url) => {
         const filter = url.searchParams.get('account') ?? 'all'
         const wanted = accounts().filter((account) => filter === 'all' || account.id === filter)
-        const results = await Promise.allSettled(wanted.map((account) => mailbox.subscriptionMail(account.id)))
-        const subscriptions = results
-          .flatMap((result, index) => {
-            const account = wanted[index]
-            return result.status === 'fulfilled' && account ? subscriptionsOf(account.id, result.value, unsubscribedFrom(account.id)) : []
-          })
+        const { done, failed: unreached } = await fromEach(wanted, (account) => mailbox.subscriptionMail(account))
+        const subscriptions = done
+          .flatMap(({ account, value }) => subscriptionsOf(account.id, value, unsubscribedFrom(account.id)))
           .toSorted(bySubscription)
-        const failed = results.flatMap((result, index) =>
-          result.status === 'rejected'
-            ? [`${wanted[index]?.label}: ${result.reason instanceof Error ? result.reason.message : result.reason}`]
-            : [],
-        )
+        const failed = unreached.map(({ account, reason }) => `${account.label}: ${reason}`)
         const answer: Subscriptions = { subscriptions, ...(failed.length > 0 ? { problem: failed.join(' ') } : {}) }
         return json(answer)
       }),

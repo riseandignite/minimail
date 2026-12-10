@@ -4,6 +4,9 @@ export interface KeyPress {
   readonly shiftKey: boolean
 }
 
+export const isTyping = (target: EventTarget | null): boolean =>
+  target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+
 const LATIN = /^[a-z]$/i
 const LETTER_KEY = /^Key([A-Z])$/
 const DIGIT_KEY = /^Digit([0-9])$/
