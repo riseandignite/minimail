@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { addressProblem } from '../../shared/addresses'
 import type { Account } from '../../shared/types'
 import type { Draft } from '../store'
@@ -46,7 +46,12 @@ const problemWith = (draft: Draft, connected: boolean, attaching: boolean): Prob
 export const Compose = ({ draft, accounts, header, attaching, onChange, onSend, onDiscard }: Props) => {
   const from = accounts.find((account) => account.id === draft.account)
   const [copies, setCopies] = useState(draft.cc !== '' || draft.bcc !== '')
-  const [problem, setProblem] = useState<string | null>(null)
+  const [problem, setProblem] = useState<Problem | null>(null)
+  const problemId = useId()
+  const fromLabel = useId()
+  const fromButton = useId()
+  const flagged = (field: string) =>
+    problem?.field === field ? { 'aria-invalid': true as const, 'aria-describedby': problemId } : {}
   const ready = problemWith(draft, from !== undefined, attaching) === null
   const latest = useRef(draft)
   latest.current = draft
@@ -56,7 +61,7 @@ export const Compose = ({ draft, accounts, header, attaching, onChange, onSend, 
   const send = () => {
     const found = problemWith(draft, from !== undefined, attaching)
     if (found === null) return onSend()
-    setProblem(found.text)
+    setProblem(found)
     requestAnimationFrame(() => document.getElementById(found.field)?.focus())
   }
 
@@ -71,8 +76,11 @@ export const Compose = ({ draft, accounts, header, attaching, onChange, onSend, 
           { label: attaching ? 'Attaching…' : 'Send', keys: '⌘↵', onSelect: send, strong: ready },
         ]}
       />
+      <main id="main" tabIndex={-1}>
+      <h1 className="visually-hidden" tabIndex={-1}>New message</h1>
       <form
         className="compose"
+        aria-label="New message"
         onSubmit={(event) => {
           event.preventDefault()
           send()
@@ -89,8 +97,14 @@ export const Compose = ({ draft, accounts, header, attaching, onChange, onSend, 
         }}
       >
         <div className="field">
-          <span className="label">From</span>
-          <button type="button" onClick={() => onChange(nextAccount(draft, accounts))}>
+          <span className="label" id={fromLabel}>From</span>
+          <button
+            type="button"
+            id={fromButton}
+            aria-labelledby={`${fromLabel} ${fromButton}`}
+            title={accounts.length > 1 ? 'Send from the next account' : undefined}
+            onClick={() => onChange(nextAccount(draft, accounts))}
+          >
             {from ? `${from.label}, ${from.email}` : 'No account connected'}
           </button>
         </div>
@@ -99,6 +113,7 @@ export const Compose = ({ draft, accounts, header, attaching, onChange, onSend, 
           <AddressInput
             id="compose-to"
             autoFocus
+            {...flagged('compose-to')}
             value={draft.to}
             onChange={(to) => onChange({ ...draft, to })}
           />
@@ -115,6 +130,7 @@ export const Compose = ({ draft, accounts, header, attaching, onChange, onSend, 
               <AddressInput
                 id={`compose-${field}`}
                 autoFocus={field === 'cc'}
+                {...flagged(`compose-${field}`)}
                 value={draft[field]}
                 onChange={(next) => onChange({ ...draft, [field]: next })}
               />
@@ -129,14 +145,16 @@ export const Compose = ({ draft, accounts, header, attaching, onChange, onSend, 
           />
         </label>
         {problem && (
-          <p className="problem" role="alert">
-            {problem}
+          <p className="problem" role="alert" id={problemId}>
+            {problem.text}
           </p>
         )}
         <Grow
           id="compose-body"
           value={draft.body}
           placeholder="Write"
+          label="Message"
+          {...flagged('compose-body')}
           minRows={8}
           readOnly={checking}
           onChange={(body) => onChange({ ...draft, body })}
@@ -145,6 +163,7 @@ export const Compose = ({ draft, accounts, header, attaching, onChange, onSend, 
         {from && from.signature !== '' && <Signature text={from.signature} />}
         <Files files={draft.files} onChange={(files) => onChange({ ...draft, files })} />
       </form>
+      </main>
     </>
   )
 }

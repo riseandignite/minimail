@@ -28,9 +28,12 @@ interface Props extends HeaderProps {
 }
 
 const UnreadCount = ({ unread }: { readonly unread: number }) => (
-  <span className="count" aria-label={`${unread} unread`}>
-    {unread}
-  </span>
+  <>
+    <span className="count" aria-hidden="true">
+      {unread}
+    </span>
+    <span className="visually-hidden">, {unread} unread</span>
+  </>
 )
 
 const Views = ({ current, unread, onView }: HeaderProps) => (

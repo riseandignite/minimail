@@ -28,6 +28,32 @@
   }
 }
 
+:root[data-contrast='more'] {
+  --soft: rgb(0 0 0 / 0.72);
+  --faint: rgb(0 0 0 / 0.6);
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --soft: rgb(0 0 0 / 0.72);
+    --faint: rgb(0 0 0 / 0.6);
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-contrast='more'] {
+    --soft: rgb(255 255 255 / 0.74);
+    --faint: rgb(255 255 255 / 0.56);
+  }
+}
+
+@media (prefers-color-scheme: dark) and (prefers-contrast: more) {
+  :root {
+    --soft: rgb(255 255 255 / 0.74);
+    --faint: rgb(255 255 255 / 0.56);
+  }
+}
+
 *,
 *::before,
 *::after {
@@ -118,7 +144,46 @@ h3 {
 
 input:focus-visible,
 textarea:focus-visible {
+  outline: 2px solid var(--caret);
+  outline-offset: 2px;
+}
+
+[tabindex='-1']:focus {
   outline: 0;
+}
+
+[aria-disabled='true'] {
+  color: var(--faint);
+  cursor: default;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.skip-link {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 4;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--ink);
+  color: var(--paper);
+  text-decoration: none;
+  transform: translateY(-200%);
+}
+
+.skip-link:focus {
+  transform: none;
 }
 
 .faint {
@@ -151,8 +216,10 @@ textarea:focus-visible {
 
 .views {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 16px;
+  gap: 6px 16px;
+  min-width: 0;
 }
 
 .views button {
@@ -209,6 +276,17 @@ textarea:focus-visible {
 
 .sub button {
   color: var(--faint);
+}
+
+.search-box {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.account-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
 }
 
 .sub button[aria-pressed='true'] {
@@ -413,7 +491,8 @@ img.avatar {
 }
 
 .empty,
-.page > .problem {
+.page > .problem,
+main > .problem {
   margin-top: 22px;
   color: var(--soft);
 }
@@ -434,7 +513,12 @@ img.avatar {
   letter-spacing: -0.01em;
 }
 
+.keys-about {
+  margin-top: 8px;
+}
+
 .page-title + .keys,
+.keys-about + .keys,
 .page-title + .settings {
   margin-top: 22px;
 }
@@ -496,6 +580,8 @@ img.avatar {
 
 .msg-head .name {
   grid-area: name;
+  font-size: inherit;
+  line-height: inherit;
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -689,7 +775,7 @@ img.avatar {
   top: calc(100% + 6px);
   left: 76px;
   z-index: 2;
-  min-width: 260px;
+  min-width: min(260px, calc(100% - 76px));
   max-width: calc(100% - 76px);
   list-style: none;
   padding: 4px;
@@ -712,6 +798,7 @@ img.avatar {
 
 .suggestions li[aria-selected='true'] {
   background: var(--tint);
+  box-shadow: inset 2px 0 0 var(--caret);
 }
 
 .suggestions .who {
@@ -735,6 +822,12 @@ img.avatar {
 
 .field button {
   flex: none;
+}
+
+.field .label + button {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .files {
@@ -907,6 +1000,10 @@ img.avatar {
   gap: 14px;
 }
 
+.switch-off {
+  color: var(--soft);
+}
+
 .switch > :first-child {
   width: 150px;
   color: var(--ink);
@@ -965,8 +1062,12 @@ img.avatar {
 
 .snooze button:hover,
 .snooze button:focus-visible {
-  outline: 0;
   background: var(--tint);
+}
+
+.snooze button:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
 }
 
 .snooze button span:last-child {
@@ -994,6 +1095,11 @@ img.avatar {
   border-bottom: 1px solid var(--tint);
 }
 
+.palette input:focus-visible {
+  outline-offset: -2px;
+  border-radius: 9px 9px 0 0;
+}
+
 .palette ul {
   list-style: none;
   padding: 6px;
@@ -1012,6 +1118,7 @@ img.avatar {
 
 .palette li[aria-selected='true'] {
   background: var(--tint);
+  box-shadow: inset 2px 0 0 var(--caret);
 }
 
 .palette p {
@@ -1053,6 +1160,22 @@ img.avatar {
   color: var(--soft);
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+
+.toast-actions {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+}
+
+.toast .toast-close {
+  min-width: 24px;
+  min-height: 24px;
+  margin: -4px -6px -4px 0;
+  font-size: 16px;
+  line-height: 1;
+  text-align: center;
+  text-decoration: none;
 }
 
 .subscriptions-about {

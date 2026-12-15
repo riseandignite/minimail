@@ -3,7 +3,10 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { unlock } from './api'
 import { App } from './App'
+import { applyContrast, moreContrastOn } from './contrast'
 import './styles.css'
+
+applyContrast(moreContrastOn())
 
 const root = document.getElementById('root')
 if (!root) throw new Error('Missing #root element')

@@ -3,6 +3,7 @@ import type { Subscription, Subscriptions as Found } from '../../shared/types'
 import { api, errorText } from '../api'
 import { conversations, formatShort } from '../format'
 import { isTyping } from '../keys'
+import { singleKeyAllowed } from '../shortcuts'
 import {
   leftInInbox,
   outcomeOf,
@@ -110,7 +111,7 @@ export const Subscriptions = ({ header, account, accountLabels, onClose, onArchi
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || isTyping(event.target)) return
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || isTyping(event.target) || !singleKeyAllowed(event.key)) return
       const { items, cursor, toggle, openPage, unsubscribeChosen } = latest.current
       const item = items[cursor]
       const step =
@@ -148,13 +149,16 @@ export const Subscriptions = ({ header, account, accountLabels, onClose, onArchi
   return (
     <>
       <Header {...header} tools={tools} />
-      <h1 className="page-title">Subscriptions</h1>
+      <main id="main" tabIndex={-1}>
+      <h1 className="page-title" tabIndex={-1}>Subscriptions</h1>
       <p className="subscriptions-about">
         Senders whose mail offers an unsubscribe, from the last six months. Select them with X, then Unsubscribe. Nothing
         is selected for you.
       </p>
-      {loading.status === 'loading' && <p className="empty">Looking through your mail…</p>}
-      {loading.status === 'failed' && <p className="empty">Could not look: {loading.text}</p>}
+      <div role="status">
+        {loading.status === 'loading' && <p className="empty">Looking through your mail…</p>}
+      </div>
+      {loading.status === 'failed' && <p className="empty" role="alert">Could not look: {loading.text}</p>}
       {loading.status === 'loaded' && loading.found.problem && <p className="problem">{loading.found.problem}</p>}
       {loading.status === 'loaded' && items.length === 0 && <p className="empty">No mail with an unsubscribe in the last six months.</p>}
       {inbox.length > 0 && !running && (
@@ -185,7 +189,8 @@ export const Subscriptions = ({ header, account, accountLabels, onClose, onArchi
                   onPointerMove={() => index !== cursor && setCursor(index)}
                   onClick={() => (page === null ? toggle(item) : openPage(item))}
                 >
-                  {picked ? <span className="avatar check" aria-label="Selected">✓</span> : <Avatar name={item.sender} />}
+                  {picked ? <span className="avatar check" aria-hidden="true">✓</span> : <Avatar name={item.sender} />}
+                  {picked && <span className="visually-hidden">Selected, </span>}
                   <span className="who">{item.sender}</span>
                   <span className="line">
                     <span className="subject">{emails(item.count)}</span>
@@ -202,6 +207,7 @@ export const Subscriptions = ({ header, account, accountLabels, onClose, onArchi
           })}
         </ul>
       )}
+      </main>
     </>
   )
 }

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import type { Thread } from '../../shared/types'
 import { formatAhead } from '../format'
 import { snoozeChoices } from '../snooze'
@@ -45,6 +45,7 @@ export const SnoozeMenu = ({ threads, onChoose, onClose }: Props) => {
   const first = useRef<HTMLButtonElement>(null)
   const menu = useRef<HTMLDivElement>(null)
   const [place, setPlace] = useState<CSSProperties | null>(null)
+  const title = useId()
 
   useLayoutEffect(() => {
     if (menu.current) setPlace(besideWhatItSnoozes(menu.current))
@@ -64,10 +65,10 @@ export const SnoozeMenu = ({ threads, onChoose, onClose }: Props) => {
   }
 
   return (
-    <div ref={menu} className="snooze" style={place ?? undefined} role="dialog" aria-label="Snooze" onKeyDown={onKeyDown} onBlur={(event) => {
+    <div ref={menu} className="snooze" style={place ?? undefined} role="dialog" aria-labelledby={title} onKeyDown={onKeyDown} onBlur={(event) => {
       if (!event.currentTarget.contains(event.relatedTarget)) onClose()
     }}>
-      <p className="faint">{snoozeTitle(threads.length, waitingForReply)}</p>
+      <p className="faint" id={title}>{snoozeTitle(threads.length, waitingForReply)}</p>
       {choices.map((choice, index) => (
         <button
           key={choice.label}

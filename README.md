@@ -82,6 +82,18 @@ many quota units. it keeps the last 1000 lines.
 - settings › agents lets claude code, codex and other mcp clients search, read
   and send your mail. it shows the line to paste.
 
+## accessibility
+
+made to work with the keyboard alone and with a screen reader. single-key
+shortcuts can be turned off in settings › keyboard, for speech input, and
+settings › display › more contrast darkens the light greys (it follows your
+system's increase contrast setting too). toasts stay until you close them.
+audited
+against [RAWeb 1.1](https://accessibilite.public.lu/en/raweb1.1/), level AA,
+with [checkfox.eu](https://checkfox.eu). see
+[ACCESSIBILITY.md](ACCESSIBILITY.md) for the results, what is left and how to
+check it yourself.
+
 ## security
 
 mail opens as plain text, the sender's pictures stay unloaded, links and

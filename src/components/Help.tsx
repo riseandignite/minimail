@@ -32,7 +32,11 @@ interface Props {
 export const Help = ({ header, onClose }: Props) => (
   <>
     <Header {...header} tools={[{ label: 'Close', keys: 'Esc', onSelect: onClose }]} />
-    <h1 className="page-title">Keyboard shortcuts</h1>
+    <main id="main" tabIndex={-1}>
+    <h1 className="page-title" tabIndex={-1}>Keyboard shortcuts</h1>
+    <p className="keys-about faint">
+      Shortcuts made of a single key can be turned off in Settings › Keyboard. ⌘ K still finds every command.
+    </p>
     <dl className="keys">
       {KEYS.map(([key, action]) => (
         <div key={key}>
@@ -41,5 +45,6 @@ export const Help = ({ header, onClose }: Props) => (
         </div>
       ))}
     </dl>
+    </main>
   </>
 )

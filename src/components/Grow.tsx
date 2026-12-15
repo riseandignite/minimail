@@ -10,9 +10,11 @@ interface Props {
   readonly minRows?: number
   readonly onChange: (value: string) => void
   readonly onKeyDown?: (event: KeyboardEvent<HTMLTextAreaElement>) => void
+  readonly 'aria-invalid'?: true
+  readonly 'aria-describedby'?: string
 }
 
-export const Grow = ({ id, value, placeholder, label, disabled, readOnly, minRows = 1, onChange, onKeyDown }: Props) => {
+export const Grow = ({ id, value, placeholder, label, disabled, readOnly, minRows = 1, onChange, onKeyDown, 'aria-invalid': invalid, 'aria-describedby': describedBy }: Props) => {
   const element = useRef<HTMLTextAreaElement>(null)
 
   useLayoutEffect(() => {
@@ -30,6 +32,8 @@ export const Grow = ({ id, value, placeholder, label, disabled, readOnly, minRow
       value={value}
       placeholder={placeholder}
       aria-label={label}
+      aria-invalid={invalid}
+      aria-describedby={describedBy}
       disabled={disabled}
       readOnly={readOnly}
       onChange={(event) => onChange(event.target.value)}

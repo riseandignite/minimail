@@ -45,7 +45,7 @@ const More = ({ loading, onMore }: { readonly loading: boolean; readonly onMore:
   }, [loading])
 
   return (
-    <button ref={button} type="button" className="more faint" disabled={loading} onClick={onMore}>
+    <button ref={button} type="button" className="more faint" aria-disabled={loading} onClick={loading ? undefined : onMore}>
       {loading ? 'Loading' : 'More'}
     </button>
   )
@@ -111,10 +111,18 @@ export const ThreadList = ({ threads, cursor, selected, onPick, accountLabels, o
                   else onOpen(thread)
                 }}
               >
-                {picked ? <span className="avatar check" aria-label="Selected">✓</span> : <Avatar name={thread.who} logo={api.logoUrl(thread, sender?.logo)} />}
+                {picked ? <span className="avatar check" aria-hidden="true">✓</span> : <Avatar name={thread.who} logo={api.logoUrl(thread, sender?.logo)} />}
+                {(picked || thread.unread) && (
+                  <span className="visually-hidden">{[picked ? 'Selected' : '', thread.unread ? 'Unread' : ''].filter(Boolean).join(', ')}, </span>
+                )}
                 <span className="who">
                   {thread.who}
-                  {thread.messages.length > 1 && <span className="replies">{thread.messages.length}</span>}
+                  {thread.messages.length > 1 && (
+                    <span className="replies">
+                      {thread.messages.length}
+                      <span className="visually-hidden"> messages</span>
+                    </span>
+                  )}
                 </span>
                 <span className="line">
                   <span className="subject">{thread.subject}</span>

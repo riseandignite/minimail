@@ -1,9 +1,11 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import type { Account, AccountRemoval, AppState } from '../../shared/types'
 import { api, errorText, type SettingsChange } from '../api'
 import { GmailGuide } from './GmailGuide'
 import { Grow } from './Grow'
 import { Header, type HeaderProps } from './Header'
+import { setSingleKeys, singleKeysOn } from '../shortcuts'
+import { moreContrastOn, setMoreContrast } from '../contrast'
 
 interface Props {
   readonly app: AppState
@@ -16,6 +18,18 @@ interface Props {
 const AccountRow = ({ account, onApp, onRemove }: { readonly account: Account; readonly onApp: Props['onApp']; readonly onRemove: () => Promise<void> }) => {
   const [label, setLabel] = useState(account.label)
   const [confirming, setConfirming] = useState(false)
+  const keep = useRef<HTMLButtonElement>(null)
+  const removeButton = useRef<HTMLButtonElement>(null)
+  const asked = useRef(false)
+  useEffect(() => {
+    if (!asked.current) return
+    if (confirming) keep.current?.focus()
+    else removeButton.current?.focus()
+  }, [confirming])
+  const confirm = (next: boolean) => {
+    asked.current = true
+    setConfirming(next)
+  }
 
   const rename = async () => {
     if (label.trim() === '' || label === account.label) return setLabel(account.label)
@@ -36,18 +50,18 @@ const AccountRow = ({ account, onApp, onRemove }: { readonly account: Account; r
       />
       <span className="faint">{account.email}</span>
       {confirming ? (
-        <span className="confirm">
+        <span className="confirm" role="group" aria-label={`Remove ${account.email} from Minimail?`}>
           Remove from Minimail?
           <button type="button" onClick={() => void onRemove()}>
-            Remove
+            Remove<span className="visually-hidden"> {account.email}</span>
           </button>
-          <button type="button" onClick={() => setConfirming(false)}>
+          <button type="button" ref={keep} onClick={() => confirm(false)}>
             Keep
           </button>
         </span>
       ) : (
-        <button type="button" onClick={() => setConfirming(true)}>
-          Remove
+        <button type="button" ref={removeButton} onClick={() => confirm(true)}>
+          Remove<span className="visually-hidden"> {account.email}</span>
         </button>
       )}
     </li>
@@ -77,7 +91,7 @@ const SignatureRow = ({ account, labelled, onApp }: { readonly account: Account;
         label={`Signature for ${account.email}`}
         onChange={setSignature}
       />
-      {problem && <p className="problem">{problem}</p>}
+      {problem && <p className="problem" role="alert">{problem}</p>}
     </div>
   )
 }
@@ -119,7 +133,7 @@ const GoogleSetup = ({ onApp }: { readonly onApp: Props['onApp'] }) => {
       <button type="submit" className="strong" disabled={id.trim() === '' || secret.trim() === ''}>
         Save
       </button>
-      {problem && <p className="problem">{problem}</p>}
+      {problem && <p className="problem" role="alert">{problem}</p>}
     </form>
   )
 
@@ -148,7 +162,14 @@ const Command = ({ label, text }: { readonly label: string; readonly text: strin
   return (
     <div className="setting">
       <span className="faint">
-        {label} · <button type="button" onClick={() => void copy()}>{copied ? 'Copied' : 'Copy'}</button>
+        {label} ·{' '}
+        <button type="button" onClick={() => void copy()}>
+          {copied ? 'Copied' : 'Copy'}
+          <span className="visually-hidden"> the {label.split(':')[0]} command</span>
+        </button>
+        <span className="visually-hidden" role="status">
+          {copied ? 'Copied' : ''}
+        </span>
       </span>
       <pre className="command">{text}</pre>
     </div>
@@ -184,21 +205,35 @@ const Switch = ({
   readonly on: boolean
   readonly onChange: (on: boolean) => void
   readonly children?: ReactNode
-}) => (
-  <div className="setting">
-    <button type="button" className="switch" role="switch" aria-checked={on} onClick={() => onChange(!on)}>
-      <span>{label}</span>
-      <span className={on ? 'strong' : 'faint'}>{on ? 'On' : 'Off'}</span>
-    </button>
-    {children}
-  </div>
-)
+}) => {
+  const about = useId()
+  return (
+    <div className="setting">
+      <button
+        type="button"
+        className="switch"
+        role="switch"
+        aria-checked={on}
+        aria-describedby={children ? about : undefined}
+        onClick={() => onChange(!on)}
+      >
+        <span>{label}</span>
+        <span className={on ? 'strong' : 'switch-off'} aria-hidden="true">
+          {on ? 'On' : 'Off'}
+        </span>
+      </button>
+      {children && <div id={about}>{children}</div>}
+    </div>
+  )
+}
 
 export const Settings = ({ app, header, onApp, onClose, onShortcuts }: Props) => {
   const { accounts, settings } = app
   const [removal, setRemoval] = useState<(Omit<AccountRemoval, 'app'> & { email: string }) | null>(null)
   const [removeError, setRemoveError] = useState('')
   const [guideOpen, setGuideOpen] = useState(false)
+  const [singleKeys, setSingleKeysShown] = useState(singleKeysOn)
+  const [moreContrast, setMoreContrastShown] = useState(moreContrastOn)
   const remove = async (account: Account) => {
     setRemoval(null)
     setRemoveError('')
@@ -224,8 +259,26 @@ export const Settings = ({ app, header, onApp, onClose, onShortcuts }: Props) =>
   return (
     <>
       <Header {...header} tools={[{ label: 'Close', keys: 'Esc', onSelect: onClose }]} />
-      <h1 className="page-title">Settings</h1>
+      <main id="main" tabIndex={-1}>
+      <h1 className="page-title" tabIndex={-1}>Settings</h1>
       <div className="settings">
+
+        <section>
+          <h2>Display</h2>
+          <Switch
+            label="More contrast"
+            on={moreContrast}
+            onChange={(on) => {
+              setMoreContrast(on)
+              setMoreContrastShown(on)
+            }}
+          >
+            <p className="faint">
+              Darkens dates, previews, labels and other secondary text so it is easier to read. It is also on whenever
+              your system asks for more contrast (macOS: System Settings › Accessibility › Display › Increase contrast).
+            </p>
+          </Switch>
+        </section>
 
         <section>
           <h2>Reading</h2>
@@ -245,6 +298,19 @@ export const Settings = ({ app, header, onApp, onClose, onShortcuts }: Props) =>
               All shortcuts
             </button>
           </p>
+          <Switch
+            label="Single-key shortcuts"
+            on={singleKeys}
+            onChange={(on) => {
+              setSingleKeys(on)
+              setSingleKeysShown(on)
+            }}
+          >
+            <p className="faint">
+              Keys like E, R or / act without ⌘. Turn them off if you use speech input or a screen reader, or press
+              keys by accident. Buttons, ⌘K and keys with ⌘ keep working.
+            </p>
+          </Switch>
         </section>
 
         <section>
@@ -340,7 +406,7 @@ export const Settings = ({ app, header, onApp, onClose, onShortcuts }: Props) =>
                       {accounts.length === 0 ? 'Connect a Gmail account' : 'Connect another Gmail account'}
                     </button>
                   </p>
-                  {connectError && <p className="problem">{connectError}</p>}
+                  {connectError && <p className="problem" role="alert">{connectError}</p>}
                   <p className="faint">
                     Google will say the app is not verified. That is expected, because the app is your own:
                     choose Advanced, then continue. If it says “Access blocked” instead, the app is neither
@@ -396,6 +462,7 @@ export const Settings = ({ app, header, onApp, onClose, onShortcuts }: Props) =>
           </section>
         )}
       </div>
+      </main>
     </>
   )
 }

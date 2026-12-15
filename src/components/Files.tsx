@@ -83,7 +83,7 @@ export const Files = ({ files, disabled, onChange }: Props) => {
           </button>
         </span>
       ))}
-      {problem && <p className="problem">{problem}</p>}
+      {problem && <p className="problem" role="alert">{problem}</p>}
     </div>
   )
 }

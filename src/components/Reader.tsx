@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type RefObject } from 'react'
 import { addressProblem } from '../../shared/addresses'
 import { disguisedHost, forwardText, segments, type Segment } from '../../shared/links'
 import type { Attachment, Message, OutgoingFile, Thread, Unsubscribe, Unsubscribed } from '../../shared/types'
@@ -35,8 +35,8 @@ type Summary = { status: 'idle' } | { status: 'loading' } | { status: 'done'; te
 
 const LABELLED = /^([^:]{1,48}):\s+(.+)$/
 
-const SummaryLines = ({ text }: { readonly text: string }) => (
-  <div className="summary">
+const SummaryLines = ({ text, box }: { readonly text: string; readonly box: RefObject<HTMLDivElement | null> }) => (
+  <div className="summary" ref={box} tabIndex={-1} role="region" aria-label="Summary">
     {text
       .split('\n')
       .map((line) => line.trim())
@@ -130,7 +130,7 @@ const Attached = ({
           </button>
         ),
       )}
-      {problem && <p className="problem">{problem}</p>}
+      {problem && <p className="problem" role="alert">{problem}</p>}
     </div>
   )
 }
@@ -235,12 +235,20 @@ interface PeopleFieldProps {
   readonly autoFocus?: boolean
   readonly onChange: (value: string) => void
   readonly onEnter: () => void
+  readonly problem?: string | undefined
 }
 
-const PeopleField = ({ id, label, value, autoFocus, onChange, onEnter }: PeopleFieldProps) => (
+const PeopleField = ({ id, label, value, autoFocus, onChange, onEnter, problem }: PeopleFieldProps) => (
   <label className="field">
     <span className="label">{label}</span>
-    <AddressInput id={id} value={value} autoFocus={autoFocus} onChange={onChange} onEnter={onEnter} />
+    <AddressInput
+      id={id}
+      value={value}
+      autoFocus={autoFocus}
+      onChange={onChange}
+      onEnter={onEnter}
+      {...(problem ? { 'aria-invalid': true as const, 'aria-describedby': problem } : {})}
+    />
   </label>
 )
 
@@ -350,6 +358,8 @@ export const Reader = ({ thread, accountLabel, signature, pictures, header, tool
     })()
   }, [])
   const [editingPeople, setEditingPeople] = useState(false)
+  const [wrongField, setWrongField] = useState<'to' | 'cc' | null>(null)
+  const noteId = useId()
   const toField = useId()
   const ccField = useId()
   const [reviewRecipients, setReviewRecipients] = useState(start.review === true)
@@ -360,6 +370,10 @@ export const Reader = ({ thread, accountLabel, signature, pictures, header, tool
   )
   const { grammar, checking, fix: fixGrammar, undo: undoGrammar } = useGrammar(reply, setReply, !frozen)
   const [summary, setSummary] = useState<Summary>({ status: 'idle' })
+  const summaryBox = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (summary.status === 'done' && document.activeElement === document.body) summaryBox.current?.focus()
+  }, [summary.status])
   const [unsubscribing, setUnsubscribing] = useState(false)
   const [unsubscribeProblem, setUnsubscribeProblem] = useState<string | null>(null)
   const [original, setOriginal] = useState(originalWanted)
@@ -401,13 +415,17 @@ export const Reader = ({ thread, accountLabel, signature, pictures, header, tool
   const blocked = reply.trim() === '' || people.to.trim() === '' || busy !== null || checking || reviewRecipients || loadingFiles || frozen
   const send = () => {
     if (blocked) return
-    const wrong = addressProblem(people.to, 'To') ?? addressProblem(people.cc, 'Cc')
+    const wrongTo = addressProblem(people.to, 'To')
+    const wrong = wrongTo ?? addressProblem(people.cc, 'Cc')
     if (wrong) {
       setNote(wrong)
+      setWrongField(wrongTo ? 'to' : 'cc')
       setEditingPeople(true)
+      requestAnimationFrame(focusOn(wrongTo ? toField : ccField))
       return
     }
     setNote(null)
+    setWrongField(null)
     const saved = saver.handOff()
     savedRef.current = null
     onReply(reply.trim(), files, people, saved)
@@ -451,33 +469,47 @@ export const Reader = ({ thread, accountLabel, signature, pictures, header, tool
   return (
     <>
       <Header {...header} tools={tools} />
-      <article className="thread">
-        <h1>{thread.subject}</h1>
+      <main id="main" tabIndex={-1}>
+      <article className="thread" aria-labelledby="thread-subject">
+        <h1 id="thread-subject" tabIndex={-1}>{thread.subject}</h1>
         {(summary.status !== 'done' || (how && !unsubscribeOnSender)) && (
           <div className="thread-tools">
             {summary.status !== 'done' && (
-              <button type="button" disabled={summary.status === 'loading'} onClick={() => void runSummary()}>
+              <button
+                type="button"
+                aria-disabled={summary.status === 'loading'}
+                onClick={() => {
+                  if (summary.status !== 'loading') void runSummary()
+                }}
+              >
                 {summary.status === 'loading' ? 'Summarizing…' : 'Summarize'}
               </button>
             )}
             {!unsubscribeOnSender && unsubscribeButton}
           </div>
         )}
-        {unsubscribeProblem && <p className="problem">{unsubscribeProblem}</p>}
-        {summary.status === 'done' && <SummaryLines text={summary.text} />}
+        <p className="visually-hidden" role="status">
+          {summary.status === 'loading' ? 'Summarizing…' : summary.status === 'done' ? 'Summary ready' : ''}
+        </p>
+        {unsubscribeProblem && <p className="problem" role="alert">{unsubscribeProblem}</p>}
+        {summary.status === 'done' && <SummaryLines text={summary.text} box={summaryBox} />}
 
         {thread.messages.map((message) =>
           isOpen(message.id) ? (
             <section key={message.id} className="msg">
               <div className="msg-head">
                 <Avatar name={message.from} logo={api.logoUrl(thread, message.logo)} />
-                <span className="name">{message.from}</span>
+                <h2 className="name">{message.from}</h2>
                 <span className="when">{formatFull(message.at)}</span>
                 <span className="to">{senderLine(message, accountLabel)}</span>
                 <span className="actions">
                   {unsubscribeOnSender && message.id === fromSender.id && unsubscribeButton}
                   {message.html && (
-                    <button type="button" aria-pressed={original} onClick={toggleOriginal}>
+                    <button
+                      type="button"
+                      title={original ? 'Show every message as plain text' : 'Show every message as its sender formatted it'}
+                      onClick={toggleOriginal}
+                    >
                       {original ? 'Text' : 'Original'}
                     </button>
                   )}
@@ -528,6 +560,7 @@ export const Reader = ({ thread, accountLabel, signature, pictures, header, tool
         {!thread.inSpam && (
           <form
             ref={replyForm}
+            aria-label="Reply"
             className={reply === '' && files.length === 0 && busy === null ? 'reply' : 'reply started'}
             onSubmit={(event) => {
               event.preventDefault()
@@ -544,15 +577,15 @@ export const Reader = ({ thread, accountLabel, signature, pictures, header, tool
               <span className="actions">
                 {!editingPeople && (
                   <button type="button" onClick={() => setEditingPeople(true)}>
-                    Change
+                    Change<span className="visually-hidden"> recipients</span>
                   </button>
                 )}
               </span>
             </div>
             {editingPeople && (
               <div className="people">
-                <PeopleField id={toField} label="To" autoFocus value={people.to} onChange={(to) => setPeople({ ...people, to })} onEnter={focusOn(ccField)} />
-                <PeopleField id={ccField} label="Cc" value={people.cc} onChange={(cc) => setPeople({ ...people, cc })} onEnter={focusOn('reply')} />
+                <PeopleField id={toField} label="To" autoFocus value={people.to} onChange={(to) => setPeople({ ...people, to })} onEnter={focusOn(ccField)} problem={wrongField === 'to' && note ? noteId : undefined} />
+                <PeopleField id={ccField} label="Cc" value={people.cc} onChange={(cc) => setPeople({ ...people, cc })} onEnter={focusOn('reply')} problem={wrongField === 'cc' && note ? noteId : undefined} />
               </div>
             )}
             {reviewRecipients && (
@@ -564,6 +597,7 @@ export const Reader = ({ thread, accountLabel, signature, pictures, header, tool
               id="reply"
               value={reply}
               placeholder={firstName ? `Reply to ${firstName}` : 'Reply'}
+              label={firstName ? `Reply to ${firstName}` : 'Reply'}
               disabled={frozen}
               readOnly={busy !== null || checking}
               onChange={setReply}
@@ -605,12 +639,13 @@ export const Reader = ({ thread, accountLabel, signature, pictures, header, tool
               </button>
               {!note && <span className="hint">Jot a few words, then Draft writes the full reply.</span>}
             </div>
-            {note && <p className="problem note">{note}</p>}
+            {note && <p className="problem note" role="alert" id={noteId}>{note}</p>}
             {grammar.status === 'note' && <p className="hint grammar-note" role="status">{grammar.text}</p>}
           </form>
         )}
         {thread.inSpam && <div className="reply-more">{forwardButton}</div>}
       </article>
+      </main>
     </>
   )
 }

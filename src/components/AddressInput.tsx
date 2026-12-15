@@ -7,9 +7,11 @@ interface Props {
   readonly autoFocus?: boolean
   readonly onChange: (value: string) => void
   readonly onEnter?: () => void
+  readonly 'aria-invalid'?: true
+  readonly 'aria-describedby'?: string
 }
 
-export const AddressInput = ({ id, value, autoFocus, onChange, onEnter }: Props) => {
+export const AddressInput = ({ id, value, autoFocus, onChange, onEnter, 'aria-invalid': invalid, 'aria-describedby': describedBy }: Props) => {
   const contacts = useContacts()
   const list = useId()
   const [focused, setFocused] = useState(false)
@@ -66,13 +68,15 @@ export const AddressInput = ({ id, value, autoFocus, onChange, onEnter }: Props)
         aria-expanded={matches.length > 0}
         aria-controls={list}
         aria-activedescendant={matches.length > 0 ? `${list}-${shown}` : undefined}
+        aria-invalid={invalid}
+        aria-describedby={describedBy}
         value={value}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
         onKeyDown={onKeyDown}
         onChange={(event) => change(event.target.value)}
       />
-      <ul id={list} role="listbox" className="suggestions" hidden={matches.length === 0}>
+      <ul id={list} role="listbox" aria-label="Suggested addresses" className="suggestions" hidden={matches.length === 0}>
         {matches.map((contact, index) => (
           <li
             key={contact.email}
